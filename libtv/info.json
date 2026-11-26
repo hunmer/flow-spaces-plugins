@@ -1,0 +1,42 @@
+{
+  "id": "workflow.libtv",
+  "name": "LibTV 素材生成",
+  "name_zh": "LibTV 素材生成",
+  "name_en": "LibTV Asset Generation",
+  "version": "1.0.0",
+  "icon": "icon.png",
+  "description": "通过本地 libtv CLI 操作 LibTV 画布生成 AI 素材（文本/图片），默认使用最低积分消耗配置",
+  "description_zh": "通过本地 libtv CLI 操作 LibTV 画布生成 AI 素材（文本/图片），默认使用最低积分消耗配置",
+  "description_en": "Generate AI assets (text/image) on LibTV canvas via the local libtv CLI, with the lowest credit-cost configuration by default.",
+  "author": { "name": "workflow" },
+  "tags": ["AI", "素材生成", "LibTV"],
+  "tags_zh": ["AI", "素材生成", "LibTV"],
+  "tags_en": ["AI", "Asset Generation", "LibTV"],
+  "type": "server",
+  "hasWorkflow": true,
+  "hasView": false,
+  "entries": {
+    "server": "main.js",
+    "workflow": "workflow.js",
+    "tools": "tools.js"
+  },
+  "config": [
+    {
+      "key": "cliPath",
+      "label": "libtv CLI 路径",
+      "desc": "libtv 可执行文件绝对路径",
+      "type": "string",
+      "value": "~/.libtv/libtv",
+      "placeholder": "~/.libtv/libtv",
+      "required": true
+    },
+    {
+      "key": "workDir",
+      "label": "工作目录",
+      "desc": "保存 .libtv/project.json 画布绑定的目录（libtv project use 写入处）",
+      "type": "string",
+      "value": "",
+      "placeholder": "留空使用 ~/.flow-spaces-libtv"
+    }
+  ]
+}

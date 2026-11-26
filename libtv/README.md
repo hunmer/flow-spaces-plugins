@@ -1,0 +1,98 @@
+# LibTV 素材生成插件
+
+通过本地 `libtv` CLI 操作 [LibTV](https://www.liblib.tv) 画布，生成 AI 素材（文本 / 图片 / 视频 / 音频）。
+
+## 前置条件
+
+1. 已安装 libtv CLI（默认路径 `~/.libtv/libtv`，可用 `cliPath` 配置覆盖）
+2. 已登录：终端执行 `libtv login web`
+3. 已把工作目录绑定到某张画布（`libtv_project_use`），或每次调用时通过 `projectUuid` 显式指定画布
+
+## 积分说明
+
+LibTV 生成按积分计费。本插件的默认参数始终选择**最低积分消耗**档：
+
+| 动作 | 默认模型 | 默认参数 | 备注 |
+| --- | --- | --- | --- |
+| `libtv_generate_image` | `z-image`（Z-image Turbo，Turbo 快速档） | 分辨率 `1K`、比例 `1:1`、数量 `1` | 调高分辨率 / 数量会成倍增加积分消耗 |
+| `libtv_generate_text` | `aurora-3-lite`（GVLM 3.1 Flash） | — | 文本生成为低消耗档 |
+| `libtv_generate_video` | `star-video2.5-draft`（Seedance 2.5 样片模式） | `480p`、`4` 秒、无声、数量 `1` | 按秒计价；样片模式即低成本试片档，换其它模型时省钱默认值不再注入，仅透传显式参数 |
+| `libtv_generate_audio` | `speech-2.8-turbo`（Minimax Speech 2.8 Turbo） | 数量 `1` | TTS 快速档；音乐/BGM 传 `mureka-8`（纯乐器可设 `instrumental=1`） |
+| `libtv_generate_script` | `aurora-3-lite`（GVLM 3.1 Flash） | 数量 `1` | 分镜表生成为低消耗档；镜头数由 prompt 控制（越少越省） |
+| `libtv_script_storyboard` | `seedream-5`（Seedream 5.0 Lite） | 分辨率 `1K`、比例 `1:1` | 逐镜张数计费；`z-image` 目前被 CLI 分镜校验拒绝（未知字段 `promptMagic`），故默认取 Lite 档 |
+
+其余动作（状态检查、画布列表/绑定、模型检索、节点列表、文件上传）**不消耗积分**。
+
+`model` 参数同时接受 `modelKey`（如 `z-image`）或 `modelName`（如 `Z-image Turbo`）；插件会在生成前用免费的 `model search` 把它解析为当前环境的 `modelName` 再传给 CLI（音频模型还会自动带上免费查询到的 catalog `scene`）。
+
+## 动作一览
+
+| 动作 | 作用 | 积分 |
+| --- | --- | --- |
+| `libtv_status` | CLI 版本、登录态、画布绑定 | 免费 |
+| `libtv_project_list` | 列出账号下画布 | 免费 |
+| `libtv_project_use` | 绑定工作目录到画布 UUID | 免费 |
+| `libtv_model_search` | 按节点类型检索模型 | 免费 |
+| `libtv_node_list` | 列出画布节点 | 免费 |
+| `libtv_upload` | 上传本地文件为资源节点 | 免费 |
+| `libtv_generate_image` | 建图片节点并生成（支持图生图 `refNodes`） | 消耗 |
+| `libtv_generate_text` | 建文本节点并生成（支持视觉参考 `refNodes`） | 消耗 |
+| `libtv_generate_video` | 建视频节点并生成（文生/图生/首尾帧等 `modeType` + `refNodes`） | 消耗 |
+| `libtv_generate_audio` | 建音频节点并生成（TTS / 音乐，支持 `voiceCard`、`speed`、`instrumental`） | 消耗 |
+| `libtv_generate_script` | 建脚本节点并生成分镜表（结构化镜头行，供后续分镜图/视频） | 消耗 |
+| `libtv_script_storyboard` | 为已生成分镜行的脚本节点建分镜图组并逐张生成配图 | 消耗 |
+
+## 配置
+
+| 配置项 | 说明 | 默认 |
+| --- | --- | --- |
+| `cliPath` | libtv 可执行文件路径 | `~/.libtv/libtv` |
+| `workDir` | 保存 `.libtv/project.json` 绑定的工作目录 | `~/.flow-spaces-libtv` |
+
+每个动作还支持临时入参 `workDir` / `projectUuid` 覆盖（`projectUuid` 通过 `-p` 直接生效，无需目录绑定）。
+
+## 典型工作流
+
+```
+libtv_status
+  → libtv_project_list            # 找目标画布 UUID
+  → libtv_project_use(projectUuid)
+  → libtv_upload(nodeName="参考图", filePath="/path/ref.png")   # 可选：图生图参考
+  → libtv_generate_image(nodeName="主视觉", prompt="...", refNodes=["参考图"])
+  → libtv_generate_text(nodeName="旁白", prompt="根据主视觉写一段旁白")
+  → libtv_generate_audio(nodeName="配音", prompt="<旁白文案>")
+  → libtv_generate_video(nodeName="分镜", prompt="...", refNodes=["主视觉"])   # 图生视频
+```
+
+分镜流水线（脚本 → 分镜表 → 逐张配图）：
+
+```
+libtv_generate_script(nodeName="脚本", prompt="...请只分 2 个镜头...")   # 镜头越少越省
+  → libtv_script_storyboard(nodeName="脚本", quality="1K")              # 逐张生成配图
+```
+
+生成完成后可在浏览器打开画布查看：`https://www.liblib.tv/canvas?projectId=<画布UUID>`
+
+## 本地测试
+
+```bash
+# 免费动作（不消耗积分）
+pnpm --filter @flow-spaces/server dev:plugin -- \
+  --plugin ../templates/plugins/libtv \
+  --test packages/server/src/dev/plugin-tests/libtv-basic.test.ts
+
+# 图片/文本生成（消耗积分，使用最低消耗默认配置）
+pnpm --filter @flow-spaces/server dev:plugin -- \
+  --plugin ../templates/plugins/libtv \
+  --test packages/server/src/dev/plugin-tests/libtv-generate.test.ts
+
+# 视频/音频生成（消耗积分，使用最低消耗默认配置）
+pnpm --filter @flow-spaces/server dev:plugin -- \
+  --plugin ../templates/plugins/libtv \
+  --test packages/server/src/dev/plugin-tests/libtv-av-generate.test.ts
+
+# 分镜脚本/分镜图（消耗积分，限定 2 镜头 + 最低消耗默认配置）
+pnpm --filter @flow-spaces/server dev:plugin -- \
+  --plugin ../templates/plugins/libtv \
+  --test packages/server/src/dev/plugin-tests/libtv-script.test.ts
+```

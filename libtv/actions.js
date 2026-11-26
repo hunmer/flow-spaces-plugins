@@ -1,0 +1,2150 @@
+// LibTV 插件动作定义：通过本地 libtv CLI 操作画布与生成 AI 素材。
+// 积分策略：查询/上传/绑定类动作不消耗积分；生成类动作默认使用最低积分消耗配置
+// （图片：Z-image Turbo + 1K 分辨率 + 单张；文本：GVLM 3.1 Flash；
+//  视频：Seedance 2.5 样片模式 480P + 4 秒 + 无声 + 单条；音频：Minimax Speech 2.8 Turbo）。
+const {
+  DEFAULT_FREE_TIMEOUT,
+  DEFAULT_RUN_TIMEOUT,
+  resolveCliPath,
+  resolveWorkDir,
+  cliExists,
+  runLibtv,
+  parseCliJson,
+  extractErrorMessage,
+  toStringArray,
+  resolveModelName,
+  fetchModelInfo,
+  buildProjectArgs,
+  resolveQualitySetting,
+  ensureProjectUuid,
+  runNodeWithReuse,
+  ensureImageRefNode,
+  ensureVideoRefNode,
+  fetchVideoParamSchema,
+  fetchParamSchema,
+} = require('./shared')
+
+const commonOutputs = [
+  { key: 'success', type: 'boolean', dataType: 'boolean' },
+  { key: 'message', type: 'string', dataType: 'string' },
+  { key: 'data', type: 'object', dataType: 'object' },
+]
+
+/** 画布范围 + 工作目录的公共入参（toolProperties 追加在动作自身字段之后） */
+// 视频模型输入参数自检表：按模型显示名（不区分大小写）匹配；未匹配的模型不校验
+// resolutions: 允许的分辨率枚举；duration: [min,max] 秒；durationValues: 离散时长枚举（优先）
+const VIDEO_MODEL_CONSTRAINTS = [
+  { match: /seedance[\s-]*2\.5[\s-]*(flash|lite)/i, resolutions: ['480P', '720P'], duration: [4, 30] },
+  { match: /seedance[\s-]*2\.5/i, resolutions: ['480P', '720P', '1080P', '4K'], duration: [4, 30] },
+  { match: /seedance[\s-]*2\.0[\s-]*(fast|mini)/i, resolutions: ['480P', '720P'], duration: [4, 15] },
+  { match: /seedance[\s-]*2\.0/i, resolutions: ['480P', '720P', '1080P', '4K'], duration: [4, 15] },
+  { match: /(kling|kiling)[\s-]*v?4(\.0)?[\s-]*(flash|lite)/i, resolutions: ['720P'], duration: [3, 20] },
+  { match: /(kling|kiling)[\s-]*v?4(\.0)?/i, resolutions: ['720P', '1080P', '4K'], duration: [3, 30] },
+  { match: /(hailuo[\s-]*)?h3[\s-]*(hs|fast)/i, resolutions: ['768P'], duration: [4, 15] },
+  { match: /(hailuo[\s-]*)?h3[\s-]*max/i, resolutions: ['480P', '768P'], duration: [5, 15] },
+  { match: /(hailuo[\s-]*)?h3/i, resolutions: ['768P', '2K'], duration: [5, 15] },
+  { match: /wan[\sx-]*3(\.0)?[\s-]*(prime)/i, resolutions: ['480P', '720P', '1080P'], duration: [2, 30] },
+  { match: /wan[\sx-]*3(\.0)?/i, resolutions: ['480P', '720P', '1080P'], duration: [2, 30] },
+  { match: /vidu/i, resolutions: ['540P', '720P', '1080P', '2K', '4K'], duration: [3, 16] },
+  { match: /pixverse/i, resolutions: ['540P', '720P', '1080P'], duration: null, durationValues: [5, 8, 10] },
+]
+
+function getVideoModelConstraint(modelName) {
+  const name = String(modelName || '')
+  for (const c of VIDEO_MODEL_CONSTRAINTS) {
+    if (c.match.test(name)) return c
+  }
+  return null
+}
+
+function scopeProperties(t) {
+  return [
+    {
+      key: 'projectUuid',
+      label: t('field.projectUuid.label', 'Canvas UUID'),
+      type: 'text',
+      dataType: 'string',
+      toolRequired: false,
+      tooltip: t(
+        'field.projectUuid.tooltip',
+        'Optional canvas (project) UUID; overrides the workDir binding via -p.',
+      ),
+    },
+    {
+      key: 'workDir',
+      label: t('field.workDir.label', 'Work Dir'),
+      type: 'text',
+      dataType: 'string',
+      toolRequired: false,
+      tooltip: t(
+        'field.workDir.tooltip',
+        'Directory holding .libtv/project.json binding; defaults to plugin config or ~/.flow-spaces-libtv.',
+      ),
+    },
+  ]
+}
+
+/** 统一的执行环境：CLI 路径校验 + 工作目录 */
+function prepareEnv(args) {
+  const cliPath = resolveCliPath(args.cliPath)
+  if (!cliExists(cliPath)) {
+    return {
+      error: `libtv CLI not found or not executable: ${cliPath}`,
+    }
+  }
+  return { cliPath, workDir: resolveWorkDir(args.workDir) }
+}
+
+/** 统一成功返回：CLI stdout JSON 透传到 data */
+function ok(message, parsed, extra = {}) {
+  return { success: true, message, data: parsed == null ? {} : parsed, ...extra }
+}
+
+/** 统一失败返回 */
+function fail(message) {
+  return { success: false, message, data: {} }
+}
+
+/** 从 node --run 终态 JSON 中尽力提取素材 URL（兼容不同节点 data 结构） */
+function extractUrls(parsed) {
+  const urls = []
+  const visit = (node) => {
+    if (!node || typeof node !== 'object') return
+    if (typeof node.url === 'string') urls.push(node.url)
+    if (Array.isArray(node.url)) urls.push(...node.url)
+    if (typeof node.originalUrl === 'string') urls.push(node.originalUrl)
+  }
+  if (parsed && typeof parsed === 'object') {
+    visit(parsed.data)
+    visit(parsed)
+    if (Array.isArray(parsed.images)) parsed.images.forEach(visit)
+  }
+  return urls.filter(Boolean)
+}
+
+/**
+ * 免费回退：`node --run` 的终态 JSON 形态与节点查询不同时，
+ * 用免费的 `node <名>` 查询取节点 data（url 数组 / content 数组都在这里）。
+ * 失败时返回 null，不影响主流程。
+ */
+async function fetchNodeData(cliPath, workDir, nodeName, projectUuid) {
+  const cliArgs = ['node', nodeName, ...buildProjectArgs(projectUuid)]
+  const res = await runLibtv(cliPath, cliArgs, { cwd: workDir })
+  if (res.code !== 0) return null
+  const parsed = parseCliJson(res.stdout)
+  const data = parsed && typeof parsed === 'object' ? parsed.data : null
+  return data && typeof data === 'object' ? data : null
+}
+
+/** 从节点 data 中提取生成文本（content 数组 → 拼接） */
+function extractText(data) {
+  if (!data || typeof data !== 'object') return ''
+  if (Array.isArray(data.content)) return data.content.join('\n')
+  if (typeof data.content === 'string') return data.content
+  return ''
+}
+
+/** 从脚本/分镜节点 data 中提取分镜行摘要（rows 数组） */
+function extractRows(data) {
+  if (!data || typeof data !== 'object' || !Array.isArray(data.rows)) return []
+  return data.rows
+}
+
+module.exports = (t) => [
+  // ---------------------------------------------------------------- status
+  {
+    name: 'libtv_status',
+    label: t('action.status.label', 'LibTV Status'),
+    category: t('category', 'LibTV'),
+    icon: 'Activity',
+    description: t(
+      'action.status.description',
+      'Check libtv CLI availability, login state and canvas binding. Free (no credits).',
+    ),
+    properties: [
+      {
+        key: 'cliPath',
+        label: t('field.cliPath.label', 'CLI Path'),
+        type: 'text',
+        dataType: 'string',
+        toolRequired: false,
+        tooltip: t('field.cliPath.tooltip', 'libtv executable path; defaults to ~/.libtv/libtv.'),
+      },
+      ...scopeProperties(t),
+    ],
+    outputs: commonOutputs,
+    run: async (ctx, args) => {
+      const env = prepareEnv(args)
+      if (env.error) return fail(env.error)
+
+      const versionRes = await runLibtv(env.cliPath, ['--version'], { cwd: env.workDir })
+      if (versionRes.code !== 0) {
+        return fail(`libtv --version failed: ${extractErrorMessage(versionRes)}`)
+      }
+
+      const statusRes = await runLibtv(env.cliPath, ['status'], { cwd: env.workDir })
+      if (statusRes.code !== 0) {
+        return fail(`libtv status failed: ${extractErrorMessage(statusRes)}`)
+      }
+
+      const status = parseCliJson(statusRes.stdout) || {}
+      const auth = status.auth || {}
+      const binding = status.binding || {}
+      ctx.logger.info(
+        `libtv status: loggedIn=${!!auth.loggedIn} bound=${binding.projectUuid || 'none'}`,
+      )
+      return ok(
+        auth.loggedIn
+          ? t('message.statusLoggedIn', 'Logged in. Canvas: {canvas}').replace(
+              '{canvas}',
+              binding.projectUuid || 'not bound',
+            )
+          : t('message.statusLoggedOut', 'Not logged in. Run `libtv login web` first.'),
+        {
+          cliVersion: (versionRes.stdout || '').trim(),
+          loggedIn: !!auth.loggedIn,
+          activeAccount: auth.activeAccountId || null,
+          binding,
+        },
+      )
+    },
+  },
+
+  // ------------------------------------------------------------ project list
+  {
+    name: 'libtv_project_list',
+    label: t('action.projectList.label', 'List Canvases'),
+    category: t('category', 'LibTV'),
+    icon: 'List',
+    description: t(
+      'action.projectList.description',
+      'List canvases (projects) of the current account. Free (no credits).',
+    ),
+    properties: [
+      {
+        key: 'keyword',
+        label: t('field.keyword.label', 'Name Filter'),
+        type: 'text',
+        dataType: 'string',
+        toolRequired: false,
+        tooltip: t('field.keyword.tooltip', 'Substring filter on canvas name; empty lists all.'),
+      },
+      {
+        key: 'page',
+        label: t('field.page.label', 'Page'),
+        type: 'number',
+        dataType: 'number',
+        toolRequired: false,
+        tooltip: t('field.page.tooltip', 'Page number starting from 1.'),
+      },
+      {
+        key: 'pageSize',
+        label: t('field.pageSize.label', 'Page Size'),
+        type: 'number',
+        dataType: 'number',
+        toolRequired: false,
+        tooltip: t('field.pageSize.tooltip', 'Items per page, default 20.'),
+      },
+      {
+        key: 'cliPath',
+        label: t('field.cliPath.label', 'CLI Path'),
+        type: 'text',
+        dataType: 'string',
+        toolRequired: false,
+      },
+      ...scopeProperties(t),
+    ],
+    outputs: commonOutputs,
+    run: async (ctx, args) => {
+      const env = prepareEnv(args)
+      if (env.error) return fail(env.error)
+
+      const cliArgs = [
+        'project',
+        'list',
+        '-p',
+        String(Math.max(1, Number(args.page) || 1)),
+        '-s',
+        String(Math.min(100, Math.max(1, Number(args.pageSize) || 20))),
+      ]
+      const keyword = String(args.keyword || '').trim()
+      if (keyword) cliArgs.push('--name', keyword)
+
+      const res = await runLibtv(env.cliPath, cliArgs, { cwd: env.workDir })
+      if (res.code !== 0) return fail(extractErrorMessage(res))
+      const parsed = parseCliJson(res.stdout)
+      const items = Array.isArray(parsed && parsed.list) ? parsed.list : []
+      ctx.logger.info(`project list: ${items.length} canvases`)
+      return ok(
+        t('message.projectListed', 'Listed {count} canvases').replace(
+          '{count}',
+          String(items.length),
+        ),
+        parsed,
+      )
+    },
+  },
+
+  // ------------------------------------------------------------- project use
+  {
+    name: 'libtv_project_use',
+    label: t('action.projectUse.label', 'Bind Canvas'),
+    category: t('category', 'LibTV'),
+    icon: 'Link',
+    description: t(
+      'action.projectUse.description',
+      'Bind the work dir to a canvas UUID (writes .libtv/project.json). Free (no credits).',
+    ),
+    properties: [
+      {
+        key: 'projectUuid',
+        label: t('field.projectUuid.label', 'Canvas UUID'),
+        type: 'text',
+        dataType: 'string',
+        required: true,
+        tooltip: t(
+          'field.projectUuid.required.tooltip',
+          'Canvas UUID only (not name). Get it from libtv_project_list.',
+        ),
+      },
+      {
+        key: 'cliPath',
+        label: t('field.cliPath.label', 'CLI Path'),
+        type: 'text',
+        dataType: 'string',
+        toolRequired: false,
+      },
+      ...scopeProperties(t).filter((p) => p.key !== 'projectUuid'),
+    ],
+    outputs: commonOutputs,
+    run: async (ctx, args) => {
+      const env = prepareEnv(args)
+      if (env.error) return fail(env.error)
+
+      const uuid = String(args.projectUuid || '').trim()
+      if (!uuid) return fail(t('message.needProjectUuid', 'projectUuid is required.'))
+
+      const res = await runLibtv(env.cliPath, ['project', 'use', uuid], { cwd: env.workDir })
+      if (res.code !== 0) return fail(extractErrorMessage(res))
+      const parsed = parseCliJson(res.stdout)
+      ctx.logger.info(`project use ok: ${uuid} in ${env.workDir}`)
+      return ok(
+        t('message.projectBound', 'Canvas bound: {uuid} ({name})')
+          .replace('{uuid}', uuid)
+          .replace('{name}', (parsed && parsed.name) || ''),
+        { ...parsed, workDir: env.workDir },
+      )
+    },
+  },
+
+  // ----------------------------------------------------------- project create
+  {
+    name: 'libtv_project_create',
+    label: t('action.projectCreate.label', 'Create Canvas'),
+    category: t('category', 'LibTV'),
+    icon: 'Plus',
+    description: t(
+      'action.projectCreate.description',
+      'Create a new empty canvas and return its UUID. Free (no credits).',
+    ),
+    properties: [
+      {
+        key: 'name',
+        label: t('field.canvasName.label', 'Canvas Name'),
+        type: 'text',
+        dataType: 'string',
+        required: true,
+        tooltip: t('field.canvasName.tooltip', 'Display name of the new canvas.'),
+      },
+      {
+        key: 'description',
+        label: t('field.canvasDesc.label', 'Description'),
+        type: 'text',
+        dataType: 'string',
+        toolRequired: false,
+        tooltip: t('field.canvasDesc.tooltip', 'Optional canvas description.'),
+      },
+      {
+        key: 'cliPath',
+        label: t('field.cliPath.label', 'CLI Path'),
+        type: 'text',
+        dataType: 'string',
+        toolRequired: false,
+      },
+      ...scopeProperties(t),
+    ],
+    outputs: commonOutputs,
+    run: async (ctx, args) => {
+      const env = prepareEnv(args)
+      if (env.error) return fail(env.error)
+
+      const name = String(args.name || '').trim()
+      if (!name) return fail(t('message.needCanvasName', 'Canvas name is required.'))
+
+      const cliArgs = ['project', 'create', name]
+      const description = String(args.description || '').trim()
+      if (description) cliArgs.push('-d', description)
+
+      const res = await runLibtv(env.cliPath, cliArgs, { cwd: env.workDir })
+      if (res.code !== 0) return fail(extractErrorMessage(res))
+      const parsed = parseCliJson(res.stdout)
+      const uuid =
+        parsed &&
+        (parsed.uuid ||
+          parsed.projectUuid ||
+          (parsed.projectMeta && (parsed.projectMeta.uuid || parsed.projectMeta.projectUuid)) ||
+          (parsed.data && (parsed.data.uuid || parsed.data.projectUuid)))
+      if (!uuid) return fail(`Canvas created but no UUID returned: ${res.stdout.slice(0, 200)}`)
+      ctx.logger.info(`project created: ${name} -> ${uuid}`)
+      return ok(
+        t('message.projectCreated', 'Canvas created: {name}').replace('{name}', name),
+        { ...parsed, uuid, canvasUrl: `https://www.liblib.tv/canvas?projectId=${uuid}` },
+      )
+    },
+  },
+
+  // ------------------------------------------------------------ model search
+  {
+    name: 'libtv_model_search',
+    label: t('action.modelSearch.label', 'Search Models'),
+    category: t('category', 'LibTV'),
+    icon: 'Search',
+    description: t(
+      'action.modelSearch.description',
+      'Search supported generation models by node type. Free (no credits).',
+    ),
+    properties: [
+      {
+        key: 'nodeType',
+        label: t('field.nodeType.label', 'Node Type'),
+        type: 'select',
+        dataType: 'string',
+        required: true,
+        options: [
+          { value: 'image', label: 'image' },
+          { value: 'text', label: 'text' },
+          { value: 'video', label: 'video' },
+          { value: 'audio', label: 'audio' },
+          { value: 'script', label: 'script' },
+          { value: 'storyboard', label: 'storyboard' },
+        ],
+        tooltip: t('field.nodeType.tooltip', 'Canvas node type to list models for.'),
+      },
+      {
+        key: 'keyword',
+        label: t('field.keyword.label', 'Name Filter'),
+        type: 'text',
+        dataType: 'string',
+        toolRequired: false,
+        tooltip: t('field.keyword.model.tooltip', 'Keyword matched against model names.'),
+      },
+      {
+        key: 'cliPath',
+        label: t('field.cliPath.label', 'CLI Path'),
+        type: 'text',
+        dataType: 'string',
+        toolRequired: false,
+      },
+      ...scopeProperties(t),
+    ],
+    outputs: commonOutputs,
+    run: async (ctx, args) => {
+      const env = prepareEnv(args)
+      if (env.error) return fail(env.error)
+
+      const type = String(args.nodeType || '').trim()
+      if (!type) return fail(t('message.needNodeType', 'nodeType is required.'))
+      const cliArgs = ['model', 'search', '--type', type]
+      const keyword = String(args.keyword || '').trim()
+      if (keyword) cliArgs.push(keyword)
+
+      const res = await runLibtv(env.cliPath, cliArgs, { cwd: env.workDir })
+      if (res.code !== 0) return fail(extractErrorMessage(res))
+      const parsed = parseCliJson(res.stdout)
+      const matches = Array.isArray(parsed && parsed.matches) ? parsed.matches : []
+      ctx.logger.info(`model search(${type}/${keyword || 'all'}): ${matches.length} hits`)
+      return ok(
+        t('message.modelsFound', 'Found {count} models').replace(
+          '{count}',
+          String(matches.length),
+        ),
+        parsed,
+      )
+    },
+  },
+
+  // --------------------------------------------------------------- node list
+  {
+    name: 'libtv_node_list',
+    label: t('action.nodeList.label', 'List Nodes'),
+    category: t('category', 'LibTV'),
+    icon: 'Layers',
+    description: t(
+      'action.nodeList.description',
+      'List nodes on the bound canvas. Free (no credits).',
+    ),
+    properties: [
+      {
+        key: 'cliPath',
+        label: t('field.cliPath.label', 'CLI Path'),
+        type: 'text',
+        dataType: 'string',
+        toolRequired: false,
+      },
+      ...scopeProperties(t),
+    ],
+    outputs: commonOutputs,
+    run: async (ctx, args) => {
+      const env = prepareEnv(args)
+      if (env.error) return fail(env.error)
+
+      const res = await runLibtv(env.cliPath, ['node', 'list', ...buildProjectArgs(args.projectUuid)], {
+        cwd: env.workDir,
+      })
+      if (res.code !== 0) return fail(extractErrorMessage(res))
+      const parsed = parseCliJson(res.stdout)
+      const nodes = Array.isArray(parsed && parsed.nodes) ? parsed.nodes : []
+      ctx.logger.info(`node list: ${nodes.length} nodes`)
+      return ok(
+        t('message.nodesListed', 'Listed {count} nodes').replace('{count}', String(nodes.length)),
+        parsed,
+      )
+    },
+  },
+
+  // ------------------------------------------------------------------ upload
+  {
+    name: 'libtv_upload',
+    label: t('action.upload.label', 'Upload Asset'),
+    category: t('category', 'LibTV'),
+    icon: 'Upload',
+    description: t(
+      'action.upload.description',
+      'Upload a local file to the canvas as a resource node. Free (no credits).',
+    ),
+    properties: [
+      {
+        key: 'nodeName',
+        label: t('field.nodeName.label', 'Node Name'),
+        type: 'text',
+        dataType: 'string',
+        required: true,
+        tooltip: t('field.nodeName.tooltip', 'Display name of the new resource node.'),
+      },
+      {
+        key: 'filePath',
+        label: t('field.filePath.label', 'Local File Path'),
+        type: 'text',
+        dataType: 'string',
+        required: true,
+        tooltip: t('field.filePath.upload.tooltip', 'Absolute or workDir-relative file path.'),
+      },
+      {
+        key: 'cliPath',
+        label: t('field.cliPath.label', 'CLI Path'),
+        type: 'text',
+        dataType: 'string',
+        toolRequired: false,
+      },
+      ...scopeProperties(t),
+    ],
+    outputs: commonOutputs,
+    run: async (ctx, args) => {
+      const env = prepareEnv(args)
+      if (env.error) return fail(env.error)
+
+      const nodeName = String(args.nodeName || '').trim()
+      const filePath = String(args.filePath || '').trim()
+      if (!nodeName || !filePath) {
+        return fail(t('message.needNodeAndFile', 'Both nodeName and filePath are required.'))
+      }
+
+      const res = await runLibtv(
+        env.cliPath,
+        ['upload', nodeName, '-f', filePath, ...buildProjectArgs(args.projectUuid)],
+        { cwd: env.workDir, timeout: DEFAULT_RUN_TIMEOUT },
+      )
+      if (res.code !== 0) return fail(extractErrorMessage(res))
+      const parsed = parseCliJson(res.stdout)
+      ctx.logger.info(`upload ok: ${filePath} -> ${nodeName}`)
+      return ok(
+        t('message.uploaded', 'Uploaded {name}').replace('{name}', nodeName),
+        parsed,
+      )
+    },
+  },
+
+  // --------------------------------------------------------- generate image
+  {
+    name: 'libtv_generate_image',
+    label: t('action.generateImage.label', 'Generate Image'),
+    category: t('category', 'LibTV'),
+    icon: 'Image',
+    description: t(
+      'action.generateImage.description',
+      'Create an image node on the canvas and run generation (costs credits). Defaults to the cheapest setup: Z-image Turbo + 1K + 1 image.',
+    ),
+    properties: [
+      {
+        key: 'nodeName',
+        label: t('field.nodeName.label', 'Node Name'),
+        type: 'text',
+        dataType: 'string',
+        required: true,
+        tooltip: t('field.nodeName.tooltip', 'Display name of the new image node.'),
+      },
+      {
+        key: 'prompt',
+        label: t('field.prompt.label', 'Prompt'),
+        type: 'textarea',
+        dataType: 'string',
+        required: true,
+        tooltip: t('field.prompt.tooltip', 'Text description of the image to generate.'),
+      },
+      {
+        key: 'model',
+        label: t('field.model.label', 'Model'),
+        type: 'text',
+        dataType: 'string',
+        toolRequired: false,
+        default: 'z-image',
+        tooltip: t(
+          'field.model.tooltip',
+          'modelKey or modelName. Default z-image (Turbo, cheapest tier).',
+        ),
+      },
+      {
+        key: 'quality',
+        label: t('field.quality.label', 'Resolution'),
+        type: 'select',
+        dataType: 'string',
+        toolRequired: false,
+        default: '1K',
+        options: [
+          { value: '1K', label: '1K (cheapest)' },
+          { value: '2K', label: '2K' },
+          { value: '4K', label: '4K' },
+          { value: 'low', label: 'low (低画质)' },
+          { value: 'medium', label: 'medium (标准画质)' },
+          { value: 'high', label: 'high (高画质)' },
+          { value: 'xhigh', label: 'xhigh (超高画质)' },
+          { value: 'max', label: 'max (极致画质)' },
+        ],
+        tooltip: t(
+          'field.quality.tooltip',
+          'Resolution tier (1K/2K/4K) or quality enum (low/medium/high/xhigh/max), auto-mapped to the model enum. Default 1K.',
+        ),
+      },
+      {
+        key: 'outputFormat',
+        label: t('field.outputFormat.label', 'Output Format'),
+        type: 'select',
+        dataType: 'string',
+        toolRequired: false,
+        default: '',
+        options: [
+          { value: '', label: 'default (png)' },
+          { value: 'jpeg', label: 'jpeg' },
+          { value: 'png', label: 'png' },
+          { value: 'webp', label: 'webp' },
+          { value: 'gif', label: 'gif (animated)' },
+        ],
+        tooltip: t(
+          'field.outputFormat.tooltip',
+          'Output file format. Only Lib Image 2.6 fast/pro support this; gif produces an animated image. Leave empty for model default.',
+        ),
+      },
+      {
+        key: 'background',
+        label: t('field.background.label', 'Background'),
+        type: 'select',
+        dataType: 'string',
+        toolRequired: false,
+        default: '',
+        options: [
+          { value: '', label: 'default (auto)' },
+          { value: 'auto', label: 'auto' },
+          { value: 'transparent', label: 'transparent (透明背景)' },
+          { value: 'opaque', label: 'opaque (保留背景)' },
+        ],
+        tooltip: t(
+          'field.background.tooltip',
+          'transparent = transparent background (Lib Image 2.5/2.6, Seedream 5.5); opaque keeps background. Leave empty for model default.',
+        ),
+      },
+      {
+        key: 'ratio',
+        label: t('field.ratio.label', 'Aspect Ratio'),
+        type: 'select',
+        dataType: 'string',
+        toolRequired: false,
+        default: '1:1',
+        options: [
+          { value: '1:1', label: '1:1' },
+          { value: '16:9', label: '16:9' },
+          { value: '9:16', label: '9:16' },
+          { value: '3:4', label: '3:4' },
+          { value: '4:3', label: '4:3' },
+        ],
+        tooltip: t('field.ratio.tooltip', 'Image aspect ratio. Default 1:1.'),
+      },
+      {
+        key: 'count',
+        label: t('field.count.label', 'Count'),
+        type: 'number',
+        dataType: 'number',
+        toolRequired: false,
+        default: 1,
+        tooltip: t('field.count.tooltip', 'Number of images; more images cost more credits. Default 1.'),
+      },
+      {
+        key: 'refNodes',
+        label: t('field.refNodes.label', 'Reference Nodes'),
+        type: 'textarea',
+        dataType: 'string[]',
+        toolRequired: false,
+        tooltip: t(
+          'field.refNodes.tooltip',
+          'JSON array of existing upstream node names for image-to-image, e.g. ["参考图"].',
+        ),
+      },
+      {
+        key: 'x',
+        label: 'X',
+        type: 'number',
+        dataType: 'number',
+        toolRequired: false,
+        tooltip: t('field.x.tooltip', 'Canvas X position in pixels.'),
+      },
+      {
+        key: 'y',
+        label: 'Y',
+        type: 'number',
+        dataType: 'number',
+        toolRequired: false,
+        tooltip: t('field.y.tooltip', 'Canvas Y position in pixels.'),
+      },
+      {
+        key: 'cliPath',
+        label: t('field.cliPath.label', 'CLI Path'),
+        type: 'text',
+        dataType: 'string',
+        toolRequired: false,
+      },
+      ...scopeProperties(t),
+    ],
+    outputs: [
+      ...commonOutputs,
+      { key: 'urls', type: 'string[]', dataType: 'string[]' },
+    ],
+    run: async (ctx, args) => {
+      const env = prepareEnv(args)
+      if (env.error) return fail(env.error)
+
+      const nodeName = String(args.nodeName || '').trim()
+      const prompt = String(args.prompt || '').trim()
+      if (!nodeName || !prompt) {
+        return fail(t('message.needNodeAndPrompt', 'Both nodeName and prompt are required.'))
+      }
+
+      // 免费 model search 把 modelKey/modelName 归一为当前 modelName（-s model= 只接受名字）
+      let modelName
+      let modelKey
+      try {
+        const resolved = await resolveModelName(env.cliPath, env.workDir, 'image', args.model || 'z-image')
+        modelName = resolved.modelName
+        modelKey = resolved.modelKey
+      } catch (err) {
+        return fail(String(err.message || err))
+      }
+
+      const cliArgs = ['node']
+      const x = args.x == null || args.x === '' ? null : Number(args.x)
+      const y = args.y == null || args.y === '' ? null : Number(args.y)
+      if (x != null || y != null) cliArgs.push('--x', String(x || 0), '--y', String(y || 0))
+      cliArgs.push('create', nodeName, '-t', 'image', '-s', `model=${modelName}`)
+
+      // 参数白名单（一次免费 model 查询）：quality 归一 + output_format/background 透传判断共用
+      const paramSchema = await fetchParamSchema(env.cliPath, env.workDir, modelKey)
+      // quality 档位/画质枚举按目标模型枚举归一（如 1K→low、high 精确命中），不合法时交给模型默认
+      const quality = await resolveQualitySetting(
+        env.cliPath, env.workDir, modelKey, args.quality, paramSchema && paramSchema.schema,
+      )
+      if (quality) cliArgs.push('-s', `quality=${quality}`)
+      // 输出格式 / 背景透明：仅当模型 schema 声明该参数时透传（如 Lib Image 2.6 的 output_format）
+      const schemaAllows = (field) => !paramSchema || !paramSchema.fields || paramSchema.fields.has(field)
+      const outputFormat = String(args.outputFormat || '').trim()
+      if (outputFormat && schemaAllows('output_format')) cliArgs.push('-s', `output_format=${outputFormat}`)
+      const background = String(args.background || '').trim()
+      if (background && schemaAllows('background')) cliArgs.push('-s', `background=${background}`)
+      const ratio = String(args.ratio || '').trim()
+      if (ratio) cliArgs.push('-s', `ratio=${ratio}`)
+      const count = Number(args.count) > 0 ? Math.floor(Number(args.count)) : 1
+      cliArgs.push('-s', `count=${count}`)
+
+      cliArgs.push('--prompt', prompt)
+
+      const refs = toStringArray(args.refNodes)
+      for (const ref of refs) cliArgs.push('--left', ref)
+
+      const project = await ensureProjectUuid({
+        cliPath: env.cliPath,
+        workDir: env.workDir,
+        projectUuid: args.projectUuid,
+        name: nodeName,
+        logger: ctx.logger,
+      })
+      if (project.error) return fail(project.error)
+      cliArgs.push(...buildProjectArgs(project.uuid))
+      cliArgs.push('--run')
+
+      ctx.logger.info(
+        `generate image: model=${modelName} quality=${quality || 'default'} ratio=${ratio || 'default'} count=${count} refs=${refs.length}`
+          + ` outputFormat=${outputFormat || 'default'} background=${background || 'default'}`,
+      )
+      const res = await runNodeWithReuse(env.cliPath, cliArgs, {
+        cwd: env.workDir,
+        timeout: DEFAULT_RUN_TIMEOUT,
+      }, ctx.logger)
+      if (res.code !== 0) return fail(extractErrorMessage(res))
+
+      const parsed = parseCliJson(res.stdout)
+      let urls = extractUrls(parsed)
+      if (urls.length === 0) {
+        // --run 终态 JSON 未带 URL 时，用免费的节点查询回退提取
+        const data = await fetchNodeData(env.cliPath, env.workDir, nodeName, project.uuid)
+        if (data) urls = extractUrls({ data })
+      }
+      return ok(
+        t('message.imageGenerated', 'Image generated: {name}').replace('{name}', nodeName),
+        parsed,
+        { urls },
+      )
+    },
+  },
+
+  // ------------------------------------------------------------- edit image
+  {
+    name: 'libtv_edit_image',
+    label: t('action.editImage.label', 'Edit Image'),
+    category: t('category', 'LibTV'),
+    icon: 'Brush',
+    description: t(
+      'action.editImage.description',
+      'Create reference image nodes from input URLs, then run image-to-image generation (costs credits). Defaults: Seedream 5.5 + auto-mapped quality + 1 image.',
+    ),
+    properties: [
+      {
+        key: 'nodeName',
+        label: t('field.nodeName.label', 'Node Name'),
+        type: 'text',
+        dataType: 'string',
+        required: true,
+        tooltip: t('field.nodeName.tooltip', 'Display name of the new image node.'),
+      },
+      {
+        key: 'prompt',
+        label: t('field.prompt.label', 'Prompt'),
+        type: 'textarea',
+        dataType: 'string',
+        required: true,
+        tooltip: t('field.prompt.tooltip', 'How to edit the reference images.'),
+      },
+      {
+        key: 'imageUrls',
+        label: t('field.imageUrls.label', 'Image URLs'),
+        type: 'textarea',
+        dataType: 'string[]',
+        required: true,
+        tooltip: t(
+          'field.imageUrls.tooltip',
+          'JSON array or comma-separated image URLs to edit.',
+        ),
+      },
+      {
+        key: 'model',
+        label: t('field.model.label', 'Model'),
+        type: 'text',
+        dataType: 'string',
+        toolRequired: false,
+        default: 'doubao-seedream-5-5',
+        tooltip: t(
+          'field.model.tooltip',
+          'modelKey or modelName. Default doubao-seedream-5-5 (Seedream 5.5, image2image verified). Note: z-image image2image is currently rejected by the server.',
+        ),
+      },
+      {
+        key: 'quality',
+        label: t('field.quality.label', 'Resolution'),
+        type: 'select',
+        dataType: 'string',
+        toolRequired: false,
+        default: '1K',
+        options: [
+          { value: '1K', label: '1K (cheapest)' },
+          { value: '2K', label: '2K' },
+          { value: '4K', label: '4K' },
+          { value: 'low', label: 'low (低画质)' },
+          { value: 'medium', label: 'medium (标准画质)' },
+          { value: 'high', label: 'high (高画质)' },
+          { value: 'xhigh', label: 'xhigh (超高画质)' },
+          { value: 'max', label: 'max (极致画质)' },
+        ],
+        tooltip: t(
+          'field.quality.tooltip',
+          'Resolution tier (1K/2K/4K) or quality enum (low/medium/high/xhigh/max), auto-mapped to the model enum. Default 1K.',
+        ),
+      },
+      {
+        key: 'outputFormat',
+        label: t('field.outputFormat.label', 'Output Format'),
+        type: 'select',
+        dataType: 'string',
+        toolRequired: false,
+        default: '',
+        options: [
+          { value: '', label: 'default (png)' },
+          { value: 'jpeg', label: 'jpeg' },
+          { value: 'png', label: 'png' },
+          { value: 'webp', label: 'webp' },
+          { value: 'gif', label: 'gif (animated)' },
+        ],
+        tooltip: t(
+          'field.outputFormat.tooltip',
+          'Output file format. Only Lib Image 2.6 fast/pro support this; gif produces an animated image. Leave empty for model default.',
+        ),
+      },
+      {
+        key: 'background',
+        label: t('field.background.label', 'Background'),
+        type: 'select',
+        dataType: 'string',
+        toolRequired: false,
+        default: '',
+        options: [
+          { value: '', label: 'default (auto)' },
+          { value: 'auto', label: 'auto' },
+          { value: 'transparent', label: 'transparent (透明背景)' },
+          { value: 'opaque', label: 'opaque (保留背景)' },
+        ],
+        tooltip: t(
+          'field.background.tooltip',
+          'transparent = transparent background for the edited result (Lib Image 2.5/2.6, Seedream 5.5); opaque keeps background. Leave empty for model default.',
+        ),
+      },
+      {
+        key: 'ratio',
+        label: t('field.ratio.label', 'Aspect Ratio'),
+        type: 'select',
+        dataType: 'string',
+        toolRequired: false,
+        default: '1:1',
+        options: [
+          { value: '1:1', label: '1:1' },
+          { value: '16:9', label: '16:9' },
+          { value: '9:16', label: '9:16' },
+          { value: '3:4', label: '3:4' },
+          { value: '4:3', label: '4:3' },
+        ],
+        tooltip: t('field.ratio.tooltip', 'Image aspect ratio. Default 1:1.'),
+      },
+      {
+        key: 'count',
+        label: t('field.count.label', 'Count'),
+        type: 'number',
+        dataType: 'number',
+        toolRequired: false,
+        default: 1,
+        tooltip: t('field.count.tooltip', 'Number of images; more images cost more credits. Default 1.'),
+      },
+      {
+        key: 'refNodes',
+        label: t('field.refNodes.label', 'Reference Nodes'),
+        type: 'textarea',
+        dataType: 'string[]',
+        toolRequired: false,
+        tooltip: t(
+          'field.refNodes.tooltip',
+          'JSON array of additional existing upstream node names for image-to-image.',
+        ),
+      },
+      {
+        key: 'x',
+        label: 'X',
+        type: 'number',
+        dataType: 'number',
+        toolRequired: false,
+        tooltip: t('field.x.tooltip', 'Canvas X position in pixels.'),
+      },
+      {
+        key: 'y',
+        label: 'Y',
+        type: 'number',
+        dataType: 'number',
+        toolRequired: false,
+        tooltip: t('field.y.tooltip', 'Canvas Y position in pixels.'),
+      },
+      {
+        key: 'cliPath',
+        label: t('field.cliPath.label', 'CLI Path'),
+        type: 'text',
+        dataType: 'string',
+        toolRequired: false,
+      },
+      ...scopeProperties(t),
+    ],
+    outputs: [
+      ...commonOutputs,
+      { key: 'urls', type: 'string[]', dataType: 'string[]' },
+    ],
+    run: async (ctx, args) => {
+      const env = prepareEnv(args)
+      if (env.error) return fail(env.error)
+
+      const nodeName = String(args.nodeName || '').trim()
+      const prompt = String(args.prompt || '').trim()
+      if (!nodeName || !prompt) {
+        return fail(t('message.needNodeAndPrompt', 'Both nodeName and prompt are required.'))
+      }
+      const urls = toStringArray(args.imageUrls)
+      if (urls.length === 0) {
+        return fail(t('message.needImageUrls', 'At least one image URL is required.'))
+      }
+
+      // 免费 model search 把 modelKey/modelName 归一为当前 modelName（-s model= 只接受名字）
+      let modelName
+      let modelKey
+      try {
+        const resolved = await resolveModelName(
+          env.cliPath,
+          env.workDir,
+          'image',
+          args.model || 'doubao-seedream-5-5',
+        )
+        modelName = resolved.modelName
+        modelKey = resolved.modelKey
+      } catch (err) {
+        return fail(String(err.message || err))
+      }
+
+      const project = await ensureProjectUuid({
+        cliPath: env.cliPath,
+        workDir: env.workDir,
+        projectUuid: args.projectUuid,
+        name: nodeName,
+        logger: ctx.logger,
+      })
+      if (project.error) return fail(project.error)
+
+      // 参考图：把每张输入 URL 写入画布 image 资源节点（免费，不触发生成）
+      const refNames = []
+      for (let i = 0; i < urls.length; i++) {
+        const refName = `${nodeName}-ref-${i + 1}`
+        const ensured = await ensureImageRefNode(
+          env.cliPath, env.workDir, project.uuid, refName, urls[i], ctx.logger,
+        )
+        if (ensured.error) return fail(ensured.error)
+        refNames.push(refName)
+      }
+
+      const cliArgs = ['node']
+      const x = args.x == null || args.x === '' ? null : Number(args.x)
+      const y = args.y == null || args.y === '' ? null : Number(args.y)
+      if (x != null || y != null) cliArgs.push('--x', String(x || 0), '--y', String(y || 0))
+      cliArgs.push('create', nodeName, '-t', 'image', '-s', `model=${modelName}`)
+      // 有图片参考入边时必须显式切换为图生图模式，否则 CLI 校验拒绝（text2image 不允许图片入边）
+      cliArgs.push('-s', 'modeType=image2image')
+
+      // 参数白名单（一次免费 model 查询）：quality 归一 + output_format/background 透传判断共用
+      const paramSchema = await fetchParamSchema(env.cliPath, env.workDir, modelKey)
+      // quality 档位/画质枚举按目标模型枚举归一（如 1K→Seedream 1.5K、high 精确命中），不合法时交给模型默认
+      const quality = await resolveQualitySetting(
+        env.cliPath, env.workDir, modelKey, args.quality, paramSchema && paramSchema.schema,
+      )
+      if (quality) cliArgs.push('-s', `quality=${quality}`)
+      // 输出格式 / 背景透明：仅当模型 schema 声明该参数时透传（如 Lib Image 2.6 的 output_format）
+      const schemaAllows = (field) => !paramSchema || !paramSchema.fields || paramSchema.fields.has(field)
+      const outputFormat = String(args.outputFormat || '').trim()
+      if (outputFormat && schemaAllows('output_format')) cliArgs.push('-s', `output_format=${outputFormat}`)
+      const background = String(args.background || '').trim()
+      if (background && schemaAllows('background')) cliArgs.push('-s', `background=${background}`)
+      const ratio = String(args.ratio || '').trim()
+      if (ratio) cliArgs.push('-s', `ratio=${ratio}`)
+      const count = Number(args.count) > 0 ? Math.floor(Number(args.count)) : 1
+      cliArgs.push('-s', `count=${count}`)
+
+      cliArgs.push('--prompt', prompt)
+      for (const ref of [...refNames, ...toStringArray(args.refNodes)]) {
+        cliArgs.push('--left', ref)
+      }
+      cliArgs.push(...buildProjectArgs(project.uuid))
+      cliArgs.push('--run')
+
+      ctx.logger.info(
+        `edit image: model=${modelName} quality=${quality || 'default'} ratio=${ratio || 'default'} count=${count} refs=${refNames.length}`
+          + ` outputFormat=${outputFormat || 'default'} background=${background || 'default'}`,
+      )
+      const res = await runNodeWithReuse(env.cliPath, cliArgs, {
+        cwd: env.workDir,
+        timeout: DEFAULT_RUN_TIMEOUT,
+      }, ctx.logger)
+      if (res.code !== 0) return fail(extractErrorMessage(res))
+
+      const parsed = parseCliJson(res.stdout)
+      let outUrls = extractUrls(parsed)
+      if (outUrls.length === 0) {
+        // --run 终态 JSON 未带 URL 时，用免费的节点查询回退提取
+        const data = await fetchNodeData(env.cliPath, env.workDir, nodeName, project.uuid)
+        if (data) outUrls = extractUrls({ data })
+      }
+      return ok(
+        t('message.imageEdited', 'Image edited: {name}').replace('{name}', nodeName),
+        parsed,
+        { urls: outUrls },
+      )
+    },
+  },
+  // ---------------------------------------------------------- generate text
+  {
+    name: 'libtv_generate_text',
+    label: t('action.generateText.label', 'Generate Text'),
+    category: t('category', 'LibTV'),
+    icon: 'Type',
+    description: t(
+      'action.generateText.description',
+      'Create a text node on the canvas and run generation (costs credits). Default model GVLM 3.1 Flash (cheap tier).',
+    ),
+    properties: [
+      {
+        key: 'nodeName',
+        label: t('field.nodeName.label', 'Node Name'),
+        type: 'text',
+        dataType: 'string',
+        required: true,
+        tooltip: t('field.nodeName.tooltip', 'Display name of the new text node.'),
+      },
+      {
+        key: 'prompt',
+        label: t('field.prompt.label', 'Prompt'),
+        type: 'textarea',
+        dataType: 'string',
+        required: true,
+        tooltip: t('field.prompt.text.tooltip', 'What the text model should write.'),
+      },
+      {
+        key: 'model',
+        label: t('field.model.label', 'Model'),
+        type: 'text',
+        dataType: 'string',
+        toolRequired: false,
+        default: 'aurora-3-lite',
+        tooltip: t(
+          'field.model.text.tooltip',
+          'modelKey or modelName. Default aurora-3-lite (GVLM 3.1 Flash, cheap tier).',
+        ),
+      },
+      {
+        key: 'refNodes',
+        label: t('field.refNodes.label', 'Reference Nodes'),
+        type: 'textarea',
+        dataType: 'string[]',
+        toolRequired: false,
+        tooltip: t(
+          'field.refNodes.tooltip',
+          'JSON array of existing upstream node names for vision input, e.g. ["参考图"].',
+        ),
+      },
+      {
+        key: 'cliPath',
+        label: t('field.cliPath.label', 'CLI Path'),
+        type: 'text',
+        dataType: 'string',
+        toolRequired: false,
+      },
+      ...scopeProperties(t),
+    ],
+    outputs: [
+      ...commonOutputs,
+      { key: 'text', type: 'string', dataType: 'string' },
+    ],
+    run: async (ctx, args) => {
+      const env = prepareEnv(args)
+      if (env.error) return fail(env.error)
+
+      const nodeName = String(args.nodeName || '').trim()
+      const prompt = String(args.prompt || '').trim()
+      if (!nodeName || !prompt) {
+        return fail(t('message.needNodeAndPrompt', 'Both nodeName and prompt are required.'))
+      }
+
+      let modelName
+      try {
+        const resolved = await resolveModelName(
+          env.cliPath,
+          env.workDir,
+          'text',
+          args.model || 'aurora-3-lite',
+        )
+        modelName = resolved.modelName
+      } catch (err) {
+        return fail(String(err.message || err))
+      }
+
+      const cliArgs = ['node', 'create', nodeName, '-t', 'text', '-s', `model=${modelName}`]
+      cliArgs.push('--prompt', prompt)
+
+      const refs = toStringArray(args.refNodes)
+      for (const ref of refs) cliArgs.push('--left', ref)
+
+      const project = await ensureProjectUuid({
+        cliPath: env.cliPath,
+        workDir: env.workDir,
+        projectUuid: args.projectUuid,
+        name: nodeName,
+        logger: ctx.logger,
+      })
+      if (project.error) return fail(project.error)
+      cliArgs.push(...buildProjectArgs(project.uuid))
+      cliArgs.push('--run')
+
+      ctx.logger.info(`generate text: model=${modelName} refs=${refs.length}`)
+      const res = await runNodeWithReuse(env.cliPath, cliArgs, {
+        cwd: env.workDir,
+        timeout: DEFAULT_RUN_TIMEOUT,
+      }, ctx.logger)
+      if (res.code !== 0) return fail(extractErrorMessage(res))
+
+      const parsed = parseCliJson(res.stdout)
+      // 尽力提取生成文本（--run 终态 → 免费节点查询回退）
+      let text = extractText(parsed && parsed.data)
+      if (!text) {
+        const data = await fetchNodeData(env.cliPath, env.workDir, nodeName, project.uuid)
+        if (data) text = extractText(data)
+      }
+      return ok(
+        t('message.textGenerated', 'Text generated: {name}').replace('{name}', nodeName),
+        parsed,
+        { text },
+      )
+    },
+  },
+
+  // --------------------------------------------------------- generate video
+  {
+    name: 'libtv_generate_video',
+    label: t('action.generateVideo.label', 'Generate Video'),
+    category: t('category', 'LibTV'),
+    icon: 'Video',
+    description: t(
+      'action.generateVideo.description',
+      'Create a video node on the canvas and run generation (costs credits). Defaults to the cheapest setup: Seedance 2.5 draft (480P) + 4s + no sound + 1 clip.',
+    ),
+    properties: [
+      {
+        key: 'nodeName',
+        label: t('field.nodeName.label', 'Node Name'),
+        type: 'text',
+        dataType: 'string',
+        required: true,
+        tooltip: t('field.nodeName.tooltip', 'Display name of the new video node.'),
+      },
+      {
+        key: 'prompt',
+        label: t('field.prompt.label', 'Prompt'),
+        type: 'textarea',
+        dataType: 'string',
+        required: true,
+        tooltip: t('field.prompt.video.tooltip', 'Description or shot list of the video to generate.'),
+      },
+      {
+        key: 'model',
+        label: t('field.model.label', 'Model'),
+        type: 'text',
+        dataType: 'string',
+        toolRequired: false,
+        default: 'star-video2.5-draft',
+        tooltip: t(
+          'field.model.video.tooltip',
+          'modelKey or modelName. Default star-video2.5-draft (Seedance 2.5 draft mode, 480P, cheapest tier).',
+        ),
+      },
+      {
+        key: 'resolution',
+        label: t('field.resolution.label', 'Resolution'),
+        type: 'select',
+        dataType: 'string',
+        toolRequired: false,
+        default: '480P',
+        options: [
+          { value: '480P', label: '480P (cheapest)' },
+          { value: '720P', label: '720P' },
+        ],
+        tooltip: t(
+          'field.resolution.tooltip',
+          'Applies to Seedance models; higher costs more credits. Default 480P.',
+        ),
+      },
+      {
+        key: 'duration',
+        label: t('field.duration.label', 'Duration (s)'),
+        type: 'number',
+        dataType: 'number',
+        toolRequired: false,
+        default: 4,
+        tooltip: t(
+          'field.duration.tooltip',
+          'Seconds per clip (Seedance 4-30). Billed per second; default 4 (minimum).',
+        ),
+      },
+      {
+        key: 'enableSound',
+        label: t('field.enableSound.label', 'Generate Audio'),
+        type: 'select',
+        dataType: 'string',
+        toolRequired: false,
+        default: 'off',
+        options: [
+          { value: 'off', label: 'off (cheapest)' },
+          { value: 'on', label: 'on' },
+        ],
+        tooltip: t(
+          'field.enableSound.tooltip',
+          'Whether the generated video carries audio (Seedance). Default off.',
+        ),
+      },
+      {
+        key: 'ratio',
+        label: t('field.ratio.label', 'Aspect Ratio'),
+        type: 'text',
+        dataType: 'string',
+        toolRequired: false,
+        tooltip: t(
+          'field.ratio.video.tooltip',
+          'Optional, e.g. 16:9 / 9:16 / 1:1 / adaptive; empty keeps the model default.',
+        ),
+      },
+      {
+        key: 'count',
+        label: t('field.count.label', 'Count'),
+        type: 'number',
+        dataType: 'number',
+        toolRequired: false,
+        default: 1,
+        tooltip: t('field.count.tooltip', 'Number of clips; more clips cost more credits. Default 1.'),
+      },
+      {
+        key: 'modeType',
+        label: t('field.modeType.label', 'Mode'),
+        type: 'select',
+        dataType: 'string',
+        toolRequired: false,
+        options: [
+          { value: '', label: 'default (text2video)' },
+          { value: 'text2video', label: 'text2video' },
+          { value: 'singleImage2video', label: 'singleImage2video' },
+          { value: 'frames2video', label: 'frames2video' },
+          { value: 'image2video', label: 'image2video' },
+          { value: 'video2video', label: 'video2video' },
+          { value: 'audio2video', label: 'audio2video' },
+          { value: 'mixed2video', label: 'mixed2video' },
+          { value: 'videoEdit2video', label: 'videoEdit2video' },
+          { value: 'videoExtend2video', label: 'videoExtend2video' },
+        ],
+        tooltip: t(
+          'field.modeType.tooltip',
+          'Generation mode; pick image/video modes together with refNodes.',
+        ),
+      },
+      {
+        key: 'refNodes',
+        label: t('field.refNodes.label', 'Reference Nodes'),
+        type: 'textarea',
+        dataType: 'string[]',
+        toolRequired: false,
+        tooltip: t(
+          'field.refNodes.video.tooltip',
+          'JSON array of upstream node names (image/video/audio) for image2video etc.',
+        ),
+      },
+      {
+        key: 'imageUrls',
+        label: t('field.imageUrls.label', 'Image URLs'),
+        type: 'textarea',
+        dataType: 'string[]',
+        toolRequired: false,
+        tooltip: t(
+          'field.imageUrls.video.tooltip',
+          'Optional image URLs; each is written to a canvas reference node before generation. Auto-selects singleImage2video (1 image) / frames2video (2+) when modeType is empty.',
+        ),
+      },
+      {
+        key: 'videoUrls',
+        label: t('field.videoUrls.label', 'Video URLs'),
+        type: 'textarea',
+        dataType: 'string[]',
+        toolRequired: false,
+        tooltip: t(
+          'field.videoUrls.video.tooltip',
+          'Optional reference video URLs (for videoEdit2video / videoExtend2video / mixed2video); each is written to a canvas video reference node before generation.',
+        ),
+      },
+      {
+        key: 'x',
+        label: 'X',
+        type: 'number',
+        dataType: 'number',
+        toolRequired: false,
+        tooltip: t('field.x.tooltip', 'Canvas X position in pixels.'),
+      },
+      {
+        key: 'y',
+        label: 'Y',
+        type: 'number',
+        dataType: 'number',
+        toolRequired: false,
+        tooltip: t('field.y.tooltip', 'Canvas Y position in pixels.'),
+      },
+      {
+        key: 'cliPath',
+        label: t('field.cliPath.label', 'CLI Path'),
+        type: 'text',
+        dataType: 'string',
+        toolRequired: false,
+      },
+      ...scopeProperties(t),
+    ],
+    outputs: [
+      ...commonOutputs,
+      { key: 'urls', type: 'string[]', dataType: 'string[]' },
+      { key: 'poster', type: 'string', dataType: 'string' },
+    ],
+    run: async (ctx, args) => {
+      const env = prepareEnv(args)
+      if (env.error) return fail(env.error)
+
+      const nodeName = String(args.nodeName || '').trim()
+      const prompt = String(args.prompt || '').trim()
+      if (!nodeName || !prompt) {
+        return fail(t('message.needNodeAndPrompt', 'Both nodeName and prompt are required.'))
+      }
+
+      const modelInput = String(args.model || '').trim()
+      const useDefaultModel = !modelInput
+      let paramSchema = null
+      let modelName
+      try {
+        const resolved = await resolveModelName(
+          env.cliPath,
+          env.workDir,
+          'video',
+          modelInput || 'star-video2.5-draft',
+        )
+        modelName = resolved.modelName
+        paramSchema = await fetchVideoParamSchema(env.cliPath, env.workDir, resolved.modelKey)
+      } catch (err) {
+        return fail(String(err.message || err))
+      }
+
+      // 画布 UUID 先于参考节点创建确定（imageUrls 需要先落参考图节点）
+      const project = await ensureProjectUuid({
+        cliPath: env.cliPath,
+        workDir: env.workDir,
+        projectUuid: args.projectUuid,
+        name: nodeName,
+        logger: ctx.logger,
+      })
+      if (project.error) return fail(project.error)
+
+      // 图片参考：把每张输入 URL 写入画布 image 资源节点（免费，不触发生成）
+      const imageUrls = toStringArray(args.imageUrls)
+      const refNames = []
+      for (let i = 0; i < imageUrls.length; i++) {
+        const refName = `${nodeName}-ref-${i + 1}`
+        const ensured = await ensureImageRefNode(
+          env.cliPath, env.workDir, project.uuid, refName, imageUrls[i], ctx.logger,
+        )
+        if (ensured.error) return fail(ensured.error)
+        refNames.push(refName)
+      }
+      // 视频参考：把每个视频 URL 写入画布 video 资源节点（视频编辑/续写/全能参考模式）
+      const videoUrls = toStringArray(args.videoUrls)
+      const videoRefNames = []
+      for (let i = 0; i < videoUrls.length; i++) {
+        const refName = `${nodeName}-vref-${i + 1}`
+        const ensured = await ensureVideoRefNode(
+          env.cliPath, env.workDir, project.uuid, refName, videoUrls[i], ctx.logger,
+        )
+        if (ensured.error) return fail(ensured.error)
+        videoRefNames.push(refName)
+      }
+
+
+      const cliArgs = ['node']
+      const x = args.x == null || args.x === '' ? null : Number(args.x)
+      const y = args.y == null || args.y === '' ? null : Number(args.y)
+      if (x != null || y != null) cliArgs.push('--x', String(x || 0), '--y', String(y || 0))
+      cliArgs.push('create', nodeName, '-t', 'video', '-s', `model=${modelName}`)
+
+      // 省钱默认值只在默认模型下注入；换模型时仅透传用户显式字段，避免 schema 不兼容
+      const explicit = (v) => (v == null || v === '' ? null : String(v))
+      // libtv 服务端要求大写枚举（480P/720P/1080P）；统一把小写归一为大写
+      const normalizeResolution = (v) => {
+        if (v == null || v === '') return null
+        const s = String(v)
+        return /^\d+$/.test(s) ? `${s}P` : s.toUpperCase()
+      }
+      const resolution = normalizeResolution(args.resolution) ?? (useDefaultModel ? '480P' : null)
+      const duration = args.duration == null || args.duration === '' ? null : Number(args.duration)
+      const effDuration = duration != null ? duration : useDefaultModel ? 4 : null
+      const enableSound = explicit(args.enableSound) ?? (useDefaultModel ? 'off' : null)
+      // 按模型 schema 过滤：未声明的字段/模式不透传（服务端会拒绝未知顶层字段，如 H3 系列没有 enableSound）
+      const schemaAllows = (field) => !paramSchema || !paramSchema.fields || paramSchema.fields.has(field)
+      const pResolution = schemaAllows('resolution') ? resolution : null
+      const pDuration = schemaAllows('duration') ? effDuration : null
+      const pSound = schemaAllows('enableSound') ? enableSound : null
+      // 未显式指定 modeType 时自动选择：有视频参考=视频编辑，≥2 张图=首尾帧，1 张图=单图参考
+      let modeType = explicit(args.modeType)
+      if (!modeType && videoRefNames.length >= 1) modeType = 'videoEdit2video'
+      else if (!modeType && refNames.length >= 2) modeType = 'frames2video'
+      else if (!modeType && refNames.length === 1) modeType = 'singleImage2video'
+      // 模型输入参数自检：在调用 CLI 前校验 resolution / duration，避免非法参数浪费积分
+      const constraint = getVideoModelConstraint(modelName)
+      if (constraint) {
+        if (resolution && !constraint.resolutions.includes(resolution)) {
+          return fail(
+            t('message.videoModelResolutionMismatch',
+              `模型 {model} 仅支持分辨率 {allowed}，当前为 {res}。请调整分辨率后重试。`)
+              .replace('{model}', modelName)
+              .replace('{allowed}', constraint.resolutions.join(' / '))
+              .replace('{res}', resolution),
+          )
+        }
+        if (effDuration != null) {
+          const dur = Math.floor(effDuration)
+          if (constraint.durationValues) {
+            if (!constraint.durationValues.includes(dur)) {
+              return fail(
+                t('message.videoModelDurationValues',
+                  `模型 {model} 时长仅支持 {allowed} 秒，当前为 {dur} 秒。请调整时长后重试。`)
+                  .replace('{model}', modelName)
+                  .replace('{allowed}', constraint.durationValues.join(' / '))
+                  .replace('{dur}', String(dur)),
+              )
+            }
+          } else if (dur < constraint.duration[0] || dur > constraint.duration[1]) {
+            return fail(
+              t('message.videoModelDurationRange',
+                `模型 {model} 时长范围为 {min}-{max} 秒，当前为 {dur} 秒。请调整时长后重试。`)
+                .replace('{model}', modelName)
+                .replace('{min}', String(constraint.duration[0]))
+                .replace('{max}', String(constraint.duration[1]))
+                .replace('{dur}', String(dur)),
+            )
+          }
+        }
+      }
+
+      const ratio = explicit(args.ratio)
+      const pRatio = schemaAllows('ratio') ? ratio : null
+
+      // 显式选择的模式若模型 schema 未开放，则回退自动模式，避免被服务端拒绝
+      // text2video 是各模型的隐含默认模式（不一定出现在 schema.items），视为始终支持
+      if (modeType && modeType !== 'text2video' && paramSchema && paramSchema.modes && !paramSchema.modes.has(modeType) && explicit(args.modeType)) {
+        const auto = videoRefNames.length >= 1 ? 'videoEdit2video' : refNames.length >= 2 ? 'frames2video' : refNames.length === 1 ? 'singleImage2video' : null
+        ctx.logger.info(`modeType ${modeType} not in model schema, fallback to ${auto || 'default'}`)
+        // text2video 是各模型的隐含默认模式（不一定出现在 schema.items），可作为安全回退
+        modeType = paramSchema.modes.has(auto) ? auto : 'text2video'
+      }
+      if (modeType) cliArgs.push('-s', `modeType=${modeType}`)
+      if (pResolution) cliArgs.push('-s', `resolution=${pResolution}`)
+      if (pDuration != null) cliArgs.push('-s', `duration=${Math.floor(pDuration)}`)
+      if (pSound) cliArgs.push('-s', `enableSound=${pSound}`)
+      if (pRatio) cliArgs.push('-s', `ratio=${pRatio}`)
+      const count = Number(args.count) > 0 ? Math.floor(Number(args.count)) : 1
+      cliArgs.push('-s', `count=${count}`)
+
+      cliArgs.push('--prompt', prompt)
+
+      const refs = [...refNames, ...videoRefNames, ...toStringArray(args.refNodes)]
+      for (const ref of refs) cliArgs.push('--left', ref)
+
+      cliArgs.push(...buildProjectArgs(project.uuid))
+      cliArgs.push('--run')
+
+      ctx.logger.info(
+        `generate video: model=${modelName} res=${resolution || 'default'} dur=${effDuration ?? 'default'} sound=${enableSound || 'default'} count=${count} refs=${refs.length}`,
+      )
+      // 视频生成耗时明显长于图片，放宽到 2× DEFAULT_RUN_TIMEOUT
+      const res = await runNodeWithReuse(env.cliPath, cliArgs, {
+        cwd: env.workDir,
+        timeout: DEFAULT_RUN_TIMEOUT * 2,
+      }, ctx.logger)
+      if (res.code !== 0) return fail(extractErrorMessage(res))
+
+      const parsed = parseCliJson(res.stdout)
+      let urls = extractUrls(parsed)
+      let poster = ''
+      const pickPoster = (d) =>
+        d && typeof d === 'object' && typeof d.poster === 'string' ? d.poster : ''
+      poster = pickPoster(parsed && parsed.data)
+      if (urls.length === 0) {
+        const data = await fetchNodeData(env.cliPath, env.workDir, nodeName, project.uuid)
+        if (data) {
+          urls = extractUrls({ data })
+          poster = poster || pickPoster(data)
+        }
+      }
+      return ok(
+        t('message.videoGenerated', 'Video generated: {name}').replace('{name}', nodeName),
+        parsed,
+        { urls, poster },
+      )
+    },
+  },
+
+  // --------------------------------------------------------- generate audio
+  {
+    name: 'libtv_generate_audio',
+    label: t('action.generateAudio.label', 'Generate Audio'),
+    category: t('category', 'LibTV'),
+    icon: 'AudioLines',
+    description: t(
+      'action.generateAudio.description',
+      'Create an audio node on the canvas and run speech/music generation (costs credits). Default model Minimax Speech 2.8 Turbo (cheap tier); pass a music model (e.g. mureka-8) for BGM.',
+    ),
+    properties: [
+      {
+        key: 'nodeName',
+        label: t('field.nodeName.label', 'Node Name'),
+        type: 'text',
+        dataType: 'string',
+        required: true,
+        tooltip: t('field.nodeName.tooltip', 'Display name of the new audio node.'),
+      },
+      {
+        key: 'prompt',
+        label: t('field.prompt.label', 'Prompt'),
+        type: 'textarea',
+        dataType: 'string',
+        required: true,
+        tooltip: t(
+          'field.prompt.audio.tooltip',
+          'Text to speak (TTS models) or description of the music/sound (music models).',
+        ),
+      },
+      {
+        key: 'model',
+        label: t('field.model.label', 'Model'),
+        type: 'text',
+        dataType: 'string',
+        toolRequired: false,
+        default: 'speech-2.8-turbo',
+        tooltip: t(
+          'field.model.audio.tooltip',
+          'modelKey or modelName. Default speech-2.8-turbo (TTS, cheap tier); mureka-8 for music.',
+        ),
+      },
+      {
+        key: 'voiceCard',
+        label: t('field.voiceCard.label', 'Voice'),
+        type: 'text',
+        dataType: 'string',
+        toolRequired: false,
+        tooltip: t(
+          'field.voiceCard.tooltip',
+          'Optional voice for TTS models (voiceCard id); empty keeps the model default.',
+        ),
+      },
+      {
+        key: 'speed',
+        label: t('field.speed.label', 'Speed'),
+        type: 'number',
+        dataType: 'number',
+        toolRequired: false,
+        tooltip: t('field.speed.tooltip', 'TTS speaking speed 0.5-2; empty keeps default 1.'),
+      },
+      {
+        key: 'vol',
+        label: t('field.vol.label', 'Volume'),
+        type: 'number',
+        dataType: 'number',
+        toolRequired: false,
+        tooltip: t('field.vol.tooltip', 'TTS volume; empty keeps the model default.'),
+      },
+      {
+        key: 'instrumental',
+        label: t('field.instrumental.label', 'Instrumental'),
+        type: 'select',
+        dataType: 'number',
+        toolRequired: false,
+        options: [
+          { value: '', label: 'default' },
+          { value: '1', label: 'on (music models)' },
+          { value: '0', label: 'off' },
+        ],
+        tooltip: t(
+          'field.instrumental.tooltip',
+          'Music models only (e.g. mureka-8): instrumental track without vocals.',
+        ),
+      },
+      {
+        key: 'count',
+        label: t('field.count.label', 'Count'),
+        type: 'number',
+        dataType: 'number',
+        toolRequired: false,
+        default: 1,
+        tooltip: t('field.count.tooltip', 'Number of takes; more takes cost more credits. Default 1.'),
+      },
+      {
+        key: 'refNodes',
+        label: t('field.refNodes.label', 'Reference Nodes'),
+        type: 'textarea',
+        dataType: 'string[]',
+        toolRequired: false,
+        tooltip: t(
+          'field.refNodes.audio.tooltip',
+          'JSON array of upstream node names (e.g. text node as the script).',
+        ),
+      },
+      {
+        key: 'x',
+        label: 'X',
+        type: 'number',
+        dataType: 'number',
+        toolRequired: false,
+        tooltip: t('field.x.tooltip', 'Canvas X position in pixels.'),
+      },
+      {
+        key: 'y',
+        label: 'Y',
+        type: 'number',
+        dataType: 'number',
+        toolRequired: false,
+        tooltip: t('field.y.tooltip', 'Canvas Y position in pixels.'),
+      },
+      {
+        key: 'cliPath',
+        label: t('field.cliPath.label', 'CLI Path'),
+        type: 'text',
+        dataType: 'string',
+        toolRequired: false,
+      },
+      ...scopeProperties(t),
+    ],
+    outputs: [
+      ...commonOutputs,
+      { key: 'urls', type: 'string[]', dataType: 'string[]' },
+    ],
+    run: async (ctx, args) => {
+      const env = prepareEnv(args)
+      if (env.error) return fail(env.error)
+
+      const nodeName = String(args.nodeName || '').trim()
+      const prompt = String(args.prompt || '').trim()
+      if (!nodeName || !prompt) {
+        return fail(t('message.needNodeAndPrompt', 'Both nodeName and prompt are required.'))
+      }
+
+      let modelName
+      let modelKey
+      try {
+        const resolved = await resolveModelName(
+          env.cliPath,
+          env.workDir,
+          'audio',
+          args.model || 'speech-2.8-turbo',
+        )
+        modelName = resolved.modelName
+        modelKey = resolved.modelKey
+      } catch (err) {
+        return fail(String(err.message || err))
+      }
+
+      const cliArgs = ['node']
+      const x = args.x == null || args.x === '' ? null : Number(args.x)
+      const y = args.y == null || args.y === '' ? null : Number(args.y)
+      if (x != null || y != null) cliArgs.push('--x', String(x || 0), '--y', String(y || 0))
+      cliArgs.push('create', nodeName, '-t', 'audio', '-s', `model=${modelName}`)
+
+      // audio 节点换模型时 catalog 场景可能与节点默认(无)不一致，必须显式指定
+      const info = await fetchModelInfo(env.cliPath, env.workDir, modelKey)
+      if (info.scene) cliArgs.push('-s', `scene=${info.scene}`)
+
+      // 字段均随模型 schema 而变，只在用户显式传入时透传
+      const voiceCard = String(args.voiceCard || '').trim()
+      if (voiceCard) cliArgs.push('-s', `voiceCard=${voiceCard}`)
+      if (args.speed != null && args.speed !== '') cliArgs.push('-s', `speed=${Number(args.speed)}`)
+      if (args.vol != null && args.vol !== '') cliArgs.push('-s', `vol=${Number(args.vol)}`)
+      if (args.instrumental === 1 || args.instrumental === '1' || args.instrumental === 0 || args.instrumental === '0') {
+        cliArgs.push('-s', `instrumental=${args.instrumental}`)
+      }
+      const count = Number(args.count) > 0 ? Math.floor(Number(args.count)) : 1
+      cliArgs.push('-s', `count=${count}`)
+
+      cliArgs.push('--prompt', prompt)
+
+      const refs = toStringArray(args.refNodes)
+      for (const ref of refs) cliArgs.push('--left', ref)
+
+      const project = await ensureProjectUuid({
+        cliPath: env.cliPath,
+        workDir: env.workDir,
+        projectUuid: args.projectUuid,
+        name: nodeName,
+        logger: ctx.logger,
+      })
+      if (project.error) return fail(project.error)
+      cliArgs.push(...buildProjectArgs(project.uuid))
+      cliArgs.push('--run')
+
+      ctx.logger.info(`generate audio: model=${modelName} count=${count} refs=${refs.length}`)
+      const res = await runNodeWithReuse(env.cliPath, cliArgs, {
+        cwd: env.workDir,
+        timeout: DEFAULT_RUN_TIMEOUT,
+      }, ctx.logger)
+      if (res.code !== 0) return fail(extractErrorMessage(res))
+
+      const parsed = parseCliJson(res.stdout)
+      let urls = extractUrls(parsed)
+      if (urls.length === 0) {
+        const data = await fetchNodeData(env.cliPath, env.workDir, nodeName, project.uuid)
+        if (data) urls = extractUrls({ data })
+      }
+      return ok(
+        t('message.audioGenerated', 'Audio generated: {name}').replace('{name}', nodeName),
+        parsed,
+        { urls },
+      )
+    },
+  },
+
+  // ------------------------------------------------------- generate script
+  {
+    name: 'libtv_generate_script',
+    label: t('action.generateScript.label', 'Generate Script Storyboard'),
+    category: t('category', 'LibTV'),
+    icon: 'Table',
+    description: t(
+      'action.generateScript.description',
+      'Create a script node on the canvas and generate a storyboard table (rows of shots, costs credits). Default model GVLM 3.1 Flash (scriptText cheap tier).',
+    ),
+    properties: [
+      {
+        key: 'nodeName',
+        label: t('field.nodeName.label', 'Node Name'),
+        type: 'text',
+        dataType: 'string',
+        required: true,
+        tooltip: t('field.nodeName.tooltip', 'Display name of the new script node.'),
+      },
+      {
+        key: 'prompt',
+        label: t('field.prompt.label', 'Prompt'),
+        type: 'textarea',
+        dataType: 'string',
+        required: true,
+        tooltip: t(
+          'field.prompt.script.tooltip',
+          'Story brief; the model expands it into storyboard rows (shots). Fewer shots = cheaper follow-up image runs.',
+        ),
+      },
+      {
+        key: 'model',
+        label: t('field.model.label', 'Model'),
+        type: 'text',
+        dataType: 'string',
+        toolRequired: false,
+        default: 'aurora-3-lite',
+        tooltip: t(
+          'field.model.script.tooltip',
+          'scriptText model (modelKey or modelName). Default aurora-3-lite (GVLM 3.1 Flash, cheap tier).',
+        ),
+      },
+      {
+        key: 'count',
+        label: t('field.count.label', 'Count'),
+        type: 'number',
+        dataType: 'number',
+        toolRequired: false,
+        default: 1,
+        tooltip: t('field.count.tooltip', 'Number of generations. Default 1.'),
+      },
+      {
+        key: 'refNodes',
+        label: t('field.refNodes.label', 'Reference Nodes'),
+        type: 'textarea',
+        dataType: 'string[]',
+        toolRequired: false,
+        tooltip: t(
+          'field.refNodes.script.tooltip',
+          'JSON array of upstream node names (e.g. text/image as story reference).',
+        ),
+      },
+      {
+        key: 'x',
+        label: 'X',
+        type: 'number',
+        dataType: 'number',
+        toolRequired: false,
+        tooltip: t('field.x.tooltip', 'Canvas X position in pixels.'),
+      },
+      {
+        key: 'y',
+        label: 'Y',
+        type: 'number',
+        dataType: 'number',
+        toolRequired: false,
+        tooltip: t('field.y.tooltip', 'Canvas Y position in pixels.'),
+      },
+      {
+        key: 'cliPath',
+        label: t('field.cliPath.label', 'CLI Path'),
+        type: 'text',
+        dataType: 'string',
+        toolRequired: false,
+      },
+      ...scopeProperties(t),
+    ],
+    outputs: [
+      ...commonOutputs,
+      { key: 'rowsCount', type: 'number', dataType: 'number' },
+    ],
+    run: async (ctx, args) => {
+      const env = prepareEnv(args)
+      if (env.error) return fail(env.error)
+
+      const nodeName = String(args.nodeName || '').trim()
+      const prompt = String(args.prompt || '').trim()
+      if (!nodeName || !prompt) {
+        return fail(t('message.needNodeAndPrompt', 'Both nodeName and prompt are required.'))
+      }
+
+      let modelName
+      let modelKey
+      try {
+        const resolved = await resolveModelName(
+          env.cliPath,
+          env.workDir,
+          'script',
+          args.model || 'aurora-3-lite',
+        )
+        modelName = resolved.modelName
+        modelKey = resolved.modelKey
+      } catch (err) {
+        return fail(String(err.message || err))
+      }
+
+      // script 类型混合 scriptText / scriptImage 两个维度，脚本生成只接受文本模型
+      const info = await fetchModelInfo(env.cliPath, env.workDir, modelKey)
+      if (info.modality && info.modality !== 'text') {
+        return fail(
+          t(
+            'message.scriptTextModelOnly',
+            'Script generation needs a scriptText model (e.g. aurora-3-lite); "{model}" is a {modality} model.',
+          )
+            .replace('{model}', modelName)
+            .replace('{modality}', info.modality),
+        )
+      }
+
+      const cliArgs = ['node']
+      const x = args.x == null || args.x === '' ? null : Number(args.x)
+      const y = args.y == null || args.y === '' ? null : Number(args.y)
+      if (x != null || y != null) cliArgs.push('--x', String(x || 0), '--y', String(y || 0))
+      cliArgs.push('create', nodeName, '-t', 'script', '-s', `model=${modelName}`)
+      const count = Number(args.count) > 0 ? Math.floor(Number(args.count)) : 1
+      cliArgs.push('-s', `count=${count}`)
+
+      cliArgs.push('--prompt', prompt)
+
+      const refs = toStringArray(args.refNodes)
+      for (const ref of refs) cliArgs.push('--left', ref)
+
+      const project = await ensureProjectUuid({
+        cliPath: env.cliPath,
+        workDir: env.workDir,
+        projectUuid: args.projectUuid,
+        name: nodeName,
+        logger: ctx.logger,
+      })
+      if (project.error) return fail(project.error)
+      cliArgs.push(...buildProjectArgs(project.uuid))
+      cliArgs.push('--run')
+
+      ctx.logger.info(`generate script: model=${modelName} count=${count} refs=${refs.length}`)
+      const res = await runNodeWithReuse(env.cliPath, cliArgs, {
+        cwd: env.workDir,
+        timeout: DEFAULT_RUN_TIMEOUT,
+      }, ctx.logger)
+      if (res.code !== 0) return fail(extractErrorMessage(res))
+
+      const parsed = parseCliJson(res.stdout)
+      let rows = extractRows(parsed && parsed.data)
+      if (rows.length === 0) {
+        const data = await fetchNodeData(env.cliPath, env.workDir, nodeName, project.uuid)
+        if (data) rows = extractRows(data)
+      }
+      return ok(
+        t('message.scriptGenerated', 'Script generated: {name} ({count} shots)')
+          .replace('{name}', nodeName)
+          .replace('{count}', String(rows.length)),
+        parsed,
+        { rowsCount: rows.length },
+      )
+    },
+  },
+
+  // ---------------------------------------------------- script storyboard
+  {
+    name: 'libtv_script_storyboard',
+    label: t('action.scriptStoryboard.label', 'Render Storyboard Images'),
+    category: t('category', 'LibTV'),
+    icon: 'LayoutGrid',
+    description: t(
+      'action.scriptStoryboard.description',
+      'Create the storyboard image group beside a script node and render one image per shot (costs credits per shot). Defaults to the cheapest working tier Seedream 5.0 Lite + 1K.',
+    ),
+    properties: [
+      {
+        key: 'nodeName',
+        label: t('field.scriptNode.label', 'Script Node'),
+        type: 'text',
+        dataType: 'string',
+        required: true,
+        tooltip: t(
+          'field.scriptNode.tooltip',
+          'Existing script node name whose storyboard rows (already generated) will be rendered.',
+        ),
+      },
+      {
+        key: 'imageModel',
+        label: t('field.model.label', 'Image Model'),
+        type: 'text',
+        dataType: 'string',
+        toolRequired: false,
+        default: 'seedream-5',
+        tooltip: t(
+          'field.model.storyboard.tooltip',
+          'scriptImage model (modelKey or modelName). Default seedream-5 (Seedream 5.0 Lite, cheapest working tier). Note: z-image is currently rejected by CLI storyboard validation.',
+        ),
+      },
+      {
+        key: 'quality',
+        label: t('field.quality.label', 'Resolution'),
+        type: 'select',
+        dataType: 'string',
+        toolRequired: false,
+        default: '1K',
+        options: [
+          { value: '1K', label: '1K (cheapest)' },
+          { value: '2K', label: '2K' },
+          { value: '4K', label: '4K' },
+        ],
+        tooltip: t('field.quality.tooltip', 'Higher resolution costs more credits. Default 1K.'),
+      },
+      {
+        key: 'ratio',
+        label: t('field.ratio.label', 'Aspect Ratio'),
+        type: 'text',
+        dataType: 'string',
+        toolRequired: false,
+        tooltip: t(
+          'field.ratio.storyboard.tooltip',
+          'Optional, e.g. 16:9 / 9:16 / 1:1; empty keeps the imageGenConfig default.',
+        ),
+      },
+      {
+        key: 'cliPath',
+        label: t('field.cliPath.label', 'CLI Path'),
+        type: 'text',
+        dataType: 'string',
+        toolRequired: false,
+      },
+      ...scopeProperties(t),
+    ],
+    outputs: [
+      ...commonOutputs,
+      { key: 'groupNodeKey', type: 'string', dataType: 'string' },
+      { key: 'imagesOk', type: 'number', dataType: 'number' },
+      { key: 'imagesTotal', type: 'number', dataType: 'number' },
+    ],
+    run: async (ctx, args) => {
+      const env = prepareEnv(args)
+      if (env.error) return fail(env.error)
+
+      const nodeName = String(args.nodeName || '').trim()
+      if (!nodeName) return fail(t('message.needScriptNode', 'Script node name is required.'))
+
+      let modelName
+      let modelKey
+      try {
+        const resolved = await resolveModelName(
+          env.cliPath,
+          env.workDir,
+          'script',
+          args.imageModel || 'seedream-5',
+        )
+        modelName = resolved.modelName
+        modelKey = resolved.modelKey
+      } catch (err) {
+        return fail(String(err.message || err))
+      }
+
+      // 分镜配图只接受 scriptImage 维度的图片模型
+      const info = await fetchModelInfo(env.cliPath, env.workDir, modelKey)
+      if (info.modality && info.modality !== 'image') {
+        return fail(
+          t(
+            'message.scriptImageModelOnly',
+            'Storyboard images need a scriptImage model (e.g. z-image); "{model}" is a {modality} model.',
+          )
+            .replace('{model}', modelName)
+            .replace('{modality}', info.modality),
+        )
+      }
+
+      const cliArgs = ['script', 'storyboard', nodeName, '-s', `model=${modelName}`]
+      // quality 档位按目标模型枚举归一（如 1K→low），不合法时交给模型默认
+      const quality = await resolveQualitySetting(env.cliPath, env.workDir, modelKey, args.quality)
+      if (quality) cliArgs.push('-s', `quality=${quality}`)
+      const ratio = String(args.ratio || '').trim()
+      if (ratio) cliArgs.push('-s', `ratio=${ratio}`)
+      const project = await ensureProjectUuid({
+        cliPath: env.cliPath,
+        workDir: env.workDir,
+        projectUuid: args.projectUuid,
+        name: nodeName,
+        logger: ctx.logger,
+      })
+      if (project.error) return fail(project.error)
+      cliArgs.push(...buildProjectArgs(project.uuid))
+
+      ctx.logger.info(
+        `script storyboard: node=${nodeName} model=${modelName} quality=${quality || 'default'} ratio=${ratio || 'default'}`,
+      )
+      // 逐张串行生成，行数不定：放宽到 3× DEFAULT_RUN_TIMEOUT
+      const res = await runNodeWithReuse(env.cliPath, cliArgs, {
+        cwd: env.workDir,
+        timeout: DEFAULT_RUN_TIMEOUT * 3,
+      }, ctx.logger)
+      if (res.code !== 0) return fail(extractErrorMessage(res))
+
+      const parsed = parseCliJson(res.stdout) || {}
+      const runs = Array.isArray(parsed.imageRuns) ? parsed.imageRuns : []
+      const imagesOk = runs.filter((r) => r && (r.status === 2 || r.ok === true)).length
+      ctx.logger.info(`script storyboard done: ${imagesOk}/${runs.length} images ok`)
+      return ok(
+        t('message.storyboardDone', 'Storyboard rendered: {ok}/{total} images')
+          .replace('{ok}', String(imagesOk))
+          .replace('{total}', String(runs.length)),
+        parsed,
+        {
+          groupNodeKey: parsed.groupNodeKey || '',
+          imagesOk,
+          imagesTotal: runs.length,
+        },
+      )
+    },
+  },
+]

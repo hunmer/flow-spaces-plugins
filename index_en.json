@@ -1,0 +1,1293 @@
+[
+  {
+    "id": "workflow.ai-image",
+    "name": "AI Image Generation & Edit",
+    "version": "1.0.0",
+    "description": "OpenAI-compatible async image API: text-to-image, reference-image editing (multi-image fusion / inpainting / mask), and task querying; video generation (text-to-video / all-reference / first-last-frame).",
+    "author": {
+      "name": "workflow"
+    },
+    "tags": [
+      "AI",
+      "Image Generation",
+      "Image Edit",
+      "OpenAI",
+      "Video Generation"
+    ],
+    "type": "server",
+    "hasView": false,
+    "hasWorkflow": true,
+    "path": "ai-image",
+    "iconUrl": "plugins/ai-image/icon.svg",
+    "md5": "a26255ddb1fe7f4a3e0d49be094d3af5",
+    "updatedAt": "2026-11-23T14:42:32.078Z",
+    "files": [
+      "README.md",
+      "actions.js",
+      "icon.svg",
+      "info.json",
+      "lang.json",
+      "main.js",
+      "refs/api-339685644.md",
+      "refs/api-356258955.md",
+      "refs/api-356258956.md",
+      "tools.js",
+      "workflow.js"
+    ]
+  },
+  {
+    "id": "workflow.aliyun-ai",
+    "name": "Aliyun Bailian AI",
+    "version": "1.0.0",
+    "description": "Aliyun Bailian AI image & video generation and speech recognition. Supports Qwen text-to-image/image editing, Wan text-to-image/image-to-video/text-to-video/video editing/reference-to-video/first-last-frame-to-video/animate-move, Kling image generation, image outpainting, VideoRetalk, and ASR speech recognition (FunASR/Paraformer/Qwen-ASR).",
+    "author": {
+      "name": "workflow"
+    },
+    "tags": [
+      "AI",
+      "Image Generation",
+      "Image Editing",
+      "Video Generation",
+      "Video Editing",
+      "Aliyun",
+      "Bailian",
+      "Qwen",
+      "Wan",
+      "Kling",
+      "Outpainting",
+      "VideoRetalk",
+      "Speech Recognition",
+      "ASR",
+      "Paraformer"
+    ],
+    "type": "server",
+    "hasView": false,
+    "hasWorkflow": true,
+    "path": "aliyun-ai",
+    "iconUrl": "plugins/aliyun-ai/icon.svg",
+    "md5": "8feed4f888d241a23f8790b0d48c834b",
+    "updatedAt": "2026-11-09T14:47:25.569Z",
+    "files": [
+      "README.md",
+      "actions.js",
+      "icon.svg",
+      "info.json",
+      "lang.json",
+      "main.js",
+      "package.json",
+      "shared.js",
+      "tools-asr.js",
+      "tools-image.js",
+      "tools-upload.js",
+      "tools-video.js",
+      "tools.js",
+      "workflow.js"
+    ]
+  },
+  {
+    "id": "workflow.aliyun-oss",
+    "name": "Aliyun OSS",
+    "version": "1.0.0",
+    "description": "Aliyun OSS file storage. Supports upload, download, delete, list, signed URL and more.",
+    "author": {
+      "name": "workflow"
+    },
+    "tags": [
+      "Cloud Storage",
+      "OSS",
+      "Aliyun"
+    ],
+    "type": "server",
+    "hasView": false,
+    "hasWorkflow": true,
+    "path": "aliyun_oss",
+    "iconUrl": "plugins/aliyun_oss/icon.png",
+    "md5": "476437bfe5d728063b5958eea9fc2322",
+    "updatedAt": "2026-11-14T16:58:24.920Z",
+    "files": [
+      "README.md",
+      "actions.js",
+      "icon.png",
+      "info.json",
+      "lang.json",
+      "main.js",
+      "package-lock.json",
+      "package.json",
+      "shared.js",
+      "tools.js",
+      "workflow.js"
+    ]
+  },
+  {
+    "id": "workflow.audio-separator",
+    "name": "Audio Vocal Separator",
+    "version": "1.0.0",
+    "description": "Separate audio into vocals and instrumental stems via a local audio-separator HTTP service (GPU accelerated), with multiple UVR models.",
+    "author": {
+      "name": "workflow"
+    },
+    "tags": [
+      "Audio",
+      "Vocal Separation",
+      "AI"
+    ],
+    "type": "server",
+    "hasView": false,
+    "hasWorkflow": true,
+    "path": "audio-separator",
+    "iconUrl": "plugins/audio-separator/icon.svg",
+    "md5": "13052b15d5868fca538eee6f6b6e3173",
+    "updatedAt": "2026-11-26T15:50:03.070Z",
+    "files": [
+      "README.md",
+      "actions.js",
+      "icon.svg",
+      "info.json",
+      "lang.json",
+      "main.js",
+      "shared.js",
+      "tools.js",
+      "workflow.js"
+    ]
+  },
+  {
+    "id": "workflow.baidu-image",
+    "name": "Baidu AI Image",
+    "version": "1.0.0",
+    "description": "Baidu AI image processing plugin: smart cutout (subject segmentation, transparent background) and lossless image upscaling (2x in both dimensions).",
+    "author": {
+      "name": "workflow"
+    },
+    "tags": [
+      "AI",
+      "Image Processing",
+      "Cutout",
+      "Upscale",
+      "Baidu"
+    ],
+    "type": "server",
+    "hasView": false,
+    "hasWorkflow": true,
+    "path": "baidu-image",
+    "iconUrl": "plugins/baidu-image/icon.svg",
+    "md5": "0144f904dc31d8d95e38daf6ae84950c",
+    "updatedAt": "2026-11-09T14:47:25.576Z",
+    "files": [
+      "README.md",
+      "actions.js",
+      "icon.svg",
+      "info.json",
+      "lang.json",
+      "main.js",
+      "shared.js",
+      "tools.js",
+      "workflow.js"
+    ]
+  },
+  {
+    "id": "workflow.comfyui",
+    "name": "ComfyUI",
+    "version": "1.0.0",
+    "description": "Interact with ComfyUI HTTP API: submit & poll workflows, upload images, query system stats / queue / history, list models, interrupt tasks.",
+    "author": {
+      "name": "workflow"
+    },
+    "tags": [
+      "AI",
+      "ComfyUI",
+      "Workflow",
+      "Image Generation"
+    ],
+    "type": "server",
+    "hasView": false,
+    "hasWorkflow": true,
+    "path": "comfyui",
+    "iconUrl": "plugins/comfyui/icon.png",
+    "md5": "00bbf6a706319a82a2b73fe636b261f8",
+    "updatedAt": "2026-11-26T16:01:58.201Z",
+    "files": [
+      "README.md",
+      "actions.js",
+      "icon.png",
+      "info.json",
+      "lang.json",
+      "main.js",
+      "package.json",
+      "shared.js",
+      "tools.js",
+      "workflow.js"
+    ]
+  },
+  {
+    "id": "workflow.custom-view-demo",
+    "name": "Custom View Demo",
+    "version": "1.0.0",
+    "description": "Demonstrates workflow plugin node customView rendering with React or HTML.",
+    "author": {
+      "name": "workflow"
+    },
+    "tags": [
+      "Example",
+      "customView",
+      "UI"
+    ],
+    "type": "server",
+    "hasView": false,
+    "hasWorkflow": true,
+    "path": "custom-view-demo",
+    "md5": "5601eef0c0595ec215c38fd980b9bf61",
+    "updatedAt": "2026-11-09T14:47:25.578Z",
+    "files": [
+      "README.md",
+      "actions.js",
+      "info.json",
+      "main.js",
+      "tools.js",
+      "workflow.js"
+    ]
+  },
+  {
+    "id": "workflow.depth-anything",
+    "name": "Depth Anything Depth Estimation",
+    "version": "1.0.0",
+    "description": "Monocular depth estimation via the Depth Anything HTTP service. Supports URL/local file input, grayscale or Inferno colormap depth output, depth-only or side-by-side comparison, and batch processing. Also converts videos to depth videos frame-by-frame (MP4 without audio).",
+    "author": {
+      "name": "workflow"
+    },
+    "tags": [
+      "Image",
+      "Depth Estimation",
+      "Monocular Depth",
+      "Depth Anything"
+    ],
+    "type": "server",
+    "hasView": false,
+    "hasWorkflow": true,
+    "path": "depth-anything",
+    "iconUrl": "plugins/depth-anything/icon.svg",
+    "md5": "77bc4612744358d37a335f4c93bd9cc0",
+    "updatedAt": "2026-11-09T14:47:25.581Z",
+    "files": [
+      "README.md",
+      "actions.js",
+      "icon.svg",
+      "info.json",
+      "lang.json",
+      "main.js",
+      "shared.js",
+      "tools.js",
+      "workflow.js"
+    ]
+  },
+  {
+    "id": "workflow.desktop-native",
+    "name": "Desktop Native",
+    "version": "1.0.0",
+    "description": "Provides desktop native capabilities such as clipboard access and system notifications",
+    "author": {
+      "name": "workflow"
+    },
+    "tags": [
+      "Clipboard",
+      "Notification",
+      "Desktop"
+    ],
+    "type": "client",
+    "hasView": false,
+    "hasWorkflow": true,
+    "path": "desktop-native",
+    "iconUrl": "plugins/desktop-native/icon.png",
+    "md5": "b1c79bf8b6a444a46b1ffdd1f99e729d",
+    "updatedAt": "2026-11-26T16:01:58.208Z",
+    "files": [
+      "README.md",
+      "actions.js",
+      "api.js",
+      "icon.png",
+      "info.json",
+      "lang.json",
+      "main.js",
+      "tools.js",
+      "workflow.js"
+    ]
+  },
+  {
+    "id": "workfox.dingtalk",
+    "name": "DingTalk",
+    "version": "1.0.0",
+    "description": "通过钉钉自定义机器人 Webhook 发送群消息，支持 text/markdown/link/actionCard/feedCard 五种消息类型",
+    "author": {
+      "name": "workfox"
+    },
+    "tags": [
+      "notification",
+      "dingtalk"
+    ],
+    "type": "server",
+    "hasView": false,
+    "hasWorkflow": true,
+    "path": "dingtalk",
+    "md5": "3910985827d239455cb532f3a321629e",
+    "updatedAt": "2026-11-09T14:47:25.582Z",
+    "files": [
+      "actions.js",
+      "info.json",
+      "lang.json",
+      "main.js",
+      "tools.js",
+      "workflow.js"
+    ]
+  },
+  {
+    "id": "workflow.eagle",
+    "name": "Eagle",
+    "version": "1.0.0",
+    "description": "Operate Eagle library via local Eagle Web API v2: item list/query/add/update, folders & smart folders, tags & tag groups, library switch, and AI semantic search.",
+    "author": {
+      "name": "workflow"
+    },
+    "tags": [
+      "Eagle",
+      "Asset",
+      "Image",
+      "API"
+    ],
+    "type": "server",
+    "hasView": false,
+    "hasWorkflow": true,
+    "path": "eagle",
+    "iconUrl": "plugins/eagle/icon.png",
+    "md5": "28efea66425c265c14a6e4f0200e500c",
+    "updatedAt": "2026-11-09T14:47:25.588Z",
+    "files": [
+      "README.md",
+      "actions/folder.js",
+      "actions/index.js",
+      "actions/item.js",
+      "actions/misc.js",
+      "actions/tag.js",
+      "icon.png",
+      "info.json",
+      "lang.json",
+      "main.js",
+      "shared.js",
+      "tools.js",
+      "workflow.js"
+    ]
+  },
+  {
+    "id": "workflow.epub-parser",
+    "name": "EPUB Parser",
+    "version": "1.0.0",
+    "description": "Parse EPUB ebook files to extract book info, table of contents, and chapter content",
+    "author": {
+      "name": "workflow"
+    },
+    "tags": [
+      "File Processing",
+      "E-Book",
+      "EPUB"
+    ],
+    "type": "server",
+    "hasView": false,
+    "hasWorkflow": true,
+    "path": "epub-parser",
+    "iconUrl": "plugins/epub-parser/icon.png",
+    "md5": "394305e2fc8d88b26c2a576c3f2048d8",
+    "updatedAt": "2026-11-09T14:47:25.589Z",
+    "files": [
+      "README.md",
+      "actions.js",
+      "icon.png",
+      "info.json",
+      "lang.json",
+      "main.js",
+      "package-lock.json",
+      "package.json",
+      "tools.js",
+      "workflow.js"
+    ]
+  },
+  {
+    "id": "workflow.feed-parser",
+    "name": "Feed Parser",
+    "version": "1.0.1",
+    "description": "Feed parser: fetch and parse RSS / Atom / RDF / JSON Feed into structured content",
+    "author": {
+      "name": "workflow"
+    },
+    "tags": [
+      "Feed",
+      "RSS",
+      "Atom",
+      "Parser"
+    ],
+    "type": "server",
+    "hasView": false,
+    "hasWorkflow": true,
+    "path": "feed-parser",
+    "iconUrl": "plugins/feed-parser/icon.png",
+    "md5": "c23b55d92c26245bc87e23c389c49a8f",
+    "updatedAt": "2026-11-14T17:02:40.749Z",
+    "files": [
+      "README.md",
+      "actions.js",
+      "icon.png",
+      "info.json",
+      "lang.json",
+      "main.js",
+      "package-lock.json",
+      "package.json",
+      "tools.js",
+      "workflow.js"
+    ]
+  },
+  {
+    "id": "workflow.feishu",
+    "name": "Feishu",
+    "version": "1.0.0",
+    "description": "Send messages to chats/users via Feishu Open Platform Node SDK, supporting text/post/image/interactive/share_chat/share_user/file/audio/media/sticker/overflow types, rich text and message cards",
+    "author": {
+      "name": "workflow"
+    },
+    "tags": [
+      "notification",
+      "feishu",
+      "lark"
+    ],
+    "type": "server",
+    "hasView": false,
+    "hasWorkflow": true,
+    "path": "feishu",
+    "iconUrl": "plugins/feishu/icon.png",
+    "md5": "66100664b8638da05a631ce58a6e070e",
+    "updatedAt": "2026-11-26T16:01:58.214Z",
+    "files": [
+      "README.md",
+      "actions.js",
+      "icon.png",
+      "info.json",
+      "lang.json",
+      "main.js",
+      "package.json",
+      "tools.js",
+      "workflow.js"
+    ]
+  },
+  {
+    "id": "workflow.fetch",
+    "name": "HTTP Request",
+    "version": "1.0.0",
+    "description": "Provides web content fetching, network file download and other operation nodes",
+    "author": {
+      "name": "workflow"
+    },
+    "tags": [
+      "Network",
+      "Request",
+      "Fetch",
+      "Download"
+    ],
+    "type": "server",
+    "hasView": false,
+    "hasWorkflow": true,
+    "path": "fetch",
+    "iconUrl": "plugins/fetch/icon.png",
+    "md5": "7358fbfd3272fbd89b898e91d18a0585",
+    "updatedAt": "2026-11-09T14:47:25.595Z",
+    "files": [
+      "README.md",
+      "actions.js",
+      "icon.png",
+      "info.json",
+      "lang.json",
+      "main.js",
+      "tools.js",
+      "workflow.js"
+    ]
+  },
+  {
+    "id": "workflow.ffmpeg",
+    "name": "FFmpeg Audio/Video Processing",
+    "version": "1.0.0",
+    "description": "FFmpeg-based audio/video processing with format conversion, merge, and demux support.",
+    "author": {
+      "name": "workflow"
+    },
+    "tags": [
+      "FFmpeg",
+      "Audio/Video",
+      "Format Conversion"
+    ],
+    "type": "server",
+    "hasView": false,
+    "hasWorkflow": true,
+    "path": "ffmpeg",
+    "iconUrl": "plugins/ffmpeg/icon.svg",
+    "md5": "41ed68ec021ec474a73883361ca9912c",
+    "updatedAt": "2026-11-14T17:02:41.473Z",
+    "files": [
+      "README.md",
+      "actions.js",
+      "frames.js",
+      "icon.svg",
+      "info.json",
+      "lang.json",
+      "main.js",
+      "package-lock.json",
+      "package.json",
+      "tools.js",
+      "workflow.js"
+    ]
+  },
+  {
+    "id": "workflow.file-system",
+    "name": "File System",
+    "version": "1.0.0",
+    "description": "Provides workflow nodes for file read/write, edit, list, delete, and directory management",
+    "author": {
+      "name": "workflow"
+    },
+    "tags": [
+      "File",
+      "Directory",
+      "File System"
+    ],
+    "type": "server",
+    "hasView": false,
+    "hasWorkflow": true,
+    "path": "file-system",
+    "iconUrl": "plugins/file-system/icon.svg",
+    "md5": "1b02b1bf9027345643397947219ac28a",
+    "updatedAt": "2026-11-26T16:01:58.220Z",
+    "files": [
+      "README.md",
+      "actions.js",
+      "icon.svg",
+      "info.json",
+      "lang.json",
+      "main.js",
+      "tools.js",
+      "workflow.js"
+    ]
+  },
+  {
+    "id": "workflow.fish-audio",
+    "name": "FishAudio Speech Synthesis",
+    "version": "1.0.0",
+    "description": "FishAudio speech synthesis and recognition, supporting TTS text-to-speech and STT speech-to-text",
+    "author": {
+      "name": "workflow"
+    },
+    "tags": [
+      "AI",
+      "Speech Synthesis",
+      "TTS",
+      "Speech Recognition",
+      "STT",
+      "FishAudio"
+    ],
+    "type": "server",
+    "hasView": false,
+    "hasWorkflow": true,
+    "path": "fish-audio",
+    "iconUrl": "plugins/fish-audio/icon.png",
+    "md5": "76c0a81b7f2e25eb02c7cb54569d3c66",
+    "updatedAt": "2026-11-19T15:28:36.038Z",
+    "files": [
+      "README.md",
+      "actions.js",
+      "icon.png",
+      "info.json",
+      "lang.json",
+      "main.js",
+      "shared.js",
+      "tools.js",
+      "workflow.js"
+    ]
+  },
+  {
+    "id": "workflow.jianying-draft",
+    "name": "JianYing Draft Import",
+    "version": "1.0.0",
+    "description": "Import JianYing (CapCut) drafts via pyJianYingDraft server. Submit preset data, import by URL, query task result, validate preset.",
+    "author": {
+      "name": "workflow"
+    },
+    "tags": [
+      "JianYing",
+      "Draft",
+      "Video"
+    ],
+    "type": "server",
+    "hasView": false,
+    "hasWorkflow": true,
+    "path": "jianying-draft",
+    "iconUrl": "plugins/jianying-draft/icon.png",
+    "md5": "b93a46354284aaa21a6d59200db17ee7",
+    "updatedAt": "2026-11-09T14:47:25.603Z",
+    "files": [
+      "README.md",
+      "actions.js",
+      "icon.png",
+      "info.json",
+      "lang.json",
+      "main.js",
+      "package.json",
+      "shared.js",
+      "tools.js",
+      "workflow.js"
+    ]
+  },
+  {
+    "id": "workflow.jimeng",
+    "name": "Jimeng AI Image Generation",
+    "version": "1.0.1",
+    "description": "Jimeng AI image and video generation with text-to-image, image-to-image, and text-to-video support.",
+    "author": {
+      "name": "workflow"
+    },
+    "tags": [
+      "AI",
+      "Image Generation",
+      "Video Generation",
+      "Jimeng"
+    ],
+    "type": "server",
+    "hasView": false,
+    "hasWorkflow": true,
+    "path": "jimeng",
+    "iconUrl": "plugins/jimeng/icon.png",
+    "md5": "5ced00566adf119a0855abbe3a89d031",
+    "updatedAt": "2026-11-09T14:47:25.606Z",
+    "files": [
+      "README.md",
+      "actions.js",
+      "icon.png",
+      "info.json",
+      "lang.json",
+      "main.js",
+      "tools.js",
+      "workflow.js"
+    ]
+  },
+  {
+    "id": "workflow.libtv",
+    "name": "LibTV Asset Generation",
+    "version": "1.0.0",
+    "description": "Generate AI assets (text/image) on LibTV canvas via the local libtv CLI, with the lowest credit-cost configuration by default.",
+    "author": {
+      "name": "workflow"
+    },
+    "tags": [
+      "AI",
+      "Asset Generation",
+      "LibTV"
+    ],
+    "type": "server",
+    "hasView": false,
+    "hasWorkflow": true,
+    "path": "libtv",
+    "iconUrl": "plugins/libtv/icon.png",
+    "md5": "8526786b3094fd556301dbbe9228d523",
+    "updatedAt": "2026-11-25T14:34:08.065Z",
+    "files": [
+      "DEBUG.md",
+      "README.md",
+      "actions.js",
+      "icon.png",
+      "info.json",
+      "lang.json",
+      "main.js",
+      "shared.js",
+      "tools.js",
+      "workflow.js"
+    ]
+  },
+  {
+    "id": "workflow.lumimatte",
+    "name": "LumiMatte Image Toolkit",
+    "version": "1.0.0",
+    "description": "Image toolkit backed by the local LumiMatte inference server: AI matting (single/batch), inpainting, super resolution, layered PSD export with real layer pixels, plus health check and model inventory.",
+    "author": {
+      "name": "workflow"
+    },
+    "tags": [
+      "Image",
+      "Matting",
+      "Super Resolution",
+      "Inpainting",
+      "PSD"
+    ],
+    "type": "server",
+    "hasView": false,
+    "hasWorkflow": true,
+    "path": "lumimatte",
+    "iconUrl": "plugins/lumimatte/icon.svg",
+    "md5": "4f6f43209f8c79e7a470135482b7c4a3",
+    "updatedAt": "2026-11-09T14:47:25.608Z",
+    "files": [
+      "README.md",
+      "actions.js",
+      "icon.svg",
+      "info.json",
+      "lang.json",
+      "main.js",
+      "shared.js",
+      "tools.js",
+      "workflow.js"
+    ]
+  },
+  {
+    "id": "workflow.mail",
+    "name": "Email",
+    "version": "1.0.0",
+    "description": "Send emails via SMTP with support for HTML/plain text, attachments, CC/BCC",
+    "author": {
+      "name": "workflow"
+    },
+    "tags": [
+      "Email",
+      "SMTP",
+      "Notification"
+    ],
+    "type": "server",
+    "hasView": false,
+    "hasWorkflow": true,
+    "path": "mail",
+    "iconUrl": "plugins/mail/icon.png",
+    "md5": "f64d79b399df502efbcc4c0a5eba2a0a",
+    "updatedAt": "2026-11-14T17:02:42.203Z",
+    "files": [
+      "README.md",
+      "actions.js",
+      "icon.png",
+      "info.json",
+      "lang.json",
+      "main.js",
+      "package-lock.json",
+      "package.json",
+      "tools.js",
+      "workflow.js"
+    ]
+  },
+  {
+    "id": "workflow.mcp-bridge",
+    "name": "MCP Bridge",
+    "version": "1.0.0",
+    "description": "MCP client/server bridge: connect to an MCP, list tools, call a tool, and create an MCP server.",
+    "author": {
+      "name": "workflow"
+    },
+    "tags": [
+      "MCP",
+      "AI",
+      "Bridge"
+    ],
+    "type": "server",
+    "hasView": false,
+    "hasWorkflow": true,
+    "path": "mcp-bridge",
+    "iconUrl": "plugins/mcp-bridge/icon.png",
+    "md5": "21f773451a53ae9ff9d29f8f1703e24b",
+    "updatedAt": "2026-11-26T15:50:23.973Z",
+    "files": [
+      "actions.js",
+      "icon.png",
+      "info.json",
+      "lang.json",
+      "lib/connection-pool.js",
+      "lib/mcp-client.js",
+      "main.js",
+      "package.json",
+      "tools.js",
+      "workflow.js"
+    ]
+  },
+  {
+    "id": "workflow.minimax",
+    "name": "MiniMax AI",
+    "version": "1.0.1",
+    "description": "MiniMax AI multimodal generation with text synthesis (M2.x LLM), character dialogue (M2-her), TTS, music generation, video generation (text-to-video/image-to-video/first-last-frame/subject-reference), and lyrics generation",
+    "author": {
+      "name": "workflow"
+    },
+    "tags": [
+      "AI",
+      "Text Synthesis",
+      "Character Dialogue",
+      "TTS",
+      "Music Generation",
+      "Video Generation",
+      "MiniMax",
+      "Hailuo AI"
+    ],
+    "type": "server",
+    "hasView": false,
+    "hasWorkflow": true,
+    "path": "minimax",
+    "iconUrl": "plugins/minimax/icon.svg",
+    "md5": "dfda2066b2cf679be59addb90a67d628",
+    "updatedAt": "2026-11-09T14:47:25.615Z",
+    "files": [
+      "README.md",
+      "actions.js",
+      "icon.svg",
+      "info.json",
+      "lang.json",
+      "main.js",
+      "tools.js",
+      "workflow.js"
+    ]
+  },
+  {
+    "id": "mira-sdk",
+    "name": "mira-sdk-plugin",
+    "version": "1.0.0",
+    "description": "Mira App Server SDK plugin for workflow",
+    "author": {
+      "name": "Unknown"
+    },
+    "tags": [],
+    "type": "commonjs",
+    "hasView": false,
+    "hasWorkflow": false,
+    "path": "mira-sdk",
+    "md5": "89fd2200b8c038e3c65164c9af35ecc6",
+    "updatedAt": "2026-11-09T14:47:25.618Z",
+    "files": [
+      "README.md",
+      "package-lock.json",
+      "package.json",
+      "shared.js",
+      "tools.js",
+      "workflow.js"
+    ]
+  },
+  {
+    "id": "workflow.nano-banana",
+    "name": "Nano Banana",
+    "version": "1.0.0",
+    "description": "Google Gemini native image generation (Nano Banana): text-to-image, image editing, multi-reference compositing, multi-turn editing, Google Search grounding, Thinking mode, and up to 4K resolution.",
+    "author": {
+      "name": "workflow"
+    },
+    "tags": [
+      "AI",
+      "Image Generation",
+      "Gemini",
+      "Nano Banana"
+    ],
+    "type": "server",
+    "hasView": false,
+    "hasWorkflow": true,
+    "path": "nano-banana",
+    "iconUrl": "plugins/nano-banana/icon.png",
+    "md5": "f9cb8911b51d225ce63e4e15f43a5ebb",
+    "updatedAt": "2026-11-09T14:47:25.622Z",
+    "files": [
+      "Nano Banana image generation.md",
+      "README.md",
+      "actions.js",
+      "icon.png",
+      "info.json",
+      "lang.json",
+      "main.js",
+      "tools.js",
+      "workflow.js"
+    ]
+  },
+  {
+    "id": "workflow.notion",
+    "name": "Notion",
+    "version": "1.0.0",
+    "description": "Operate Notion pages & databases via Notion API: search, create/update/move/archive pages, create/update databases, query databases and retrieve page properties",
+    "author": {
+      "name": "workflow"
+    },
+    "tags": [
+      "Notion",
+      "Notes",
+      "Database",
+      "API"
+    ],
+    "type": "server",
+    "hasView": false,
+    "hasWorkflow": true,
+    "path": "notion",
+    "iconUrl": "plugins/notion/icon.png",
+    "md5": "f49d80517e6aa8428fc6406371083e8e",
+    "updatedAt": "2026-11-26T16:01:58.226Z",
+    "files": [
+      "README.md",
+      "actions.js",
+      "icon.png",
+      "info.json",
+      "lang.json",
+      "main.js",
+      "shared.js",
+      "tools.js",
+      "workflow.js"
+    ]
+  },
+  {
+    "id": "workflow.obsidian",
+    "name": "Obsidian",
+    "version": "1.0.0",
+    "description": "Operate Obsidian Vault via Local REST API: read/write/search/patch notes, execute commands, manage tags and periodic notes",
+    "author": {
+      "name": "workflow"
+    },
+    "tags": [
+      "Obsidian",
+      "Notes",
+      "Knowledge Base",
+      "API"
+    ],
+    "type": "server",
+    "hasView": false,
+    "hasWorkflow": true,
+    "path": "obsidian",
+    "iconUrl": "plugins/obsidian/icon.png",
+    "md5": "30722f9270975cb2bf5bb14e0ea864e7",
+    "updatedAt": "2026-11-09T14:47:25.624Z",
+    "files": [
+      "README.md",
+      "actions.js",
+      "icon.png",
+      "info.json",
+      "lang.json",
+      "main.js",
+      "shared.js",
+      "tools.js",
+      "workflow.js"
+    ]
+  },
+  {
+    "id": "workflow.openai",
+    "name": "OpenAI",
+    "version": "2.0.0",
+    "description": "OpenAI integration plugin supporting image generation, image editing, Chat Completions, Embeddings, and Audio TTS/STT.",
+    "author": {
+      "name": "workflow"
+    },
+    "tags": [
+      "AI",
+      "Image Generation",
+      "OpenAI",
+      "GPT",
+      "Chat",
+      "Embeddings",
+      "TTS",
+      "STT"
+    ],
+    "type": "server",
+    "hasView": false,
+    "hasWorkflow": true,
+    "path": "openai",
+    "iconUrl": "plugins/openai/icon.svg",
+    "md5": "5430702c617bda2c24d8385ba693ef97",
+    "updatedAt": "2026-11-22T03:41:52.627Z",
+    "files": [
+      "README.md",
+      "actions.js",
+      "icon.svg",
+      "info.json",
+      "lang.json",
+      "main.js",
+      "package-lock.json",
+      "package.json",
+      "tools.js",
+      "workflow.js"
+    ]
+  },
+  {
+    "id": "workflow.qianyin",
+    "name": "Qianyin Speech Synthesis",
+    "version": "1.0.0",
+    "description": "Qianyin TTS speech synthesis with multiple speakers, speed and pitch control",
+    "author": {
+      "name": "workflow"
+    },
+    "tags": [
+      "AI",
+      "Speech Synthesis",
+      "TTS",
+      "Qianyin"
+    ],
+    "type": "server",
+    "hasView": false,
+    "hasWorkflow": true,
+    "path": "qianyin",
+    "iconUrl": "plugins/qianyin/icon.png",
+    "md5": "0994fb3eac973a883e0d218c98f262ea",
+    "updatedAt": "2026-11-09T14:47:25.633Z",
+    "files": [
+      "README.md",
+      "actions.js",
+      "icon.png",
+      "info.json",
+      "lang.json",
+      "main.js",
+      "shared.js",
+      "tools.js",
+      "workflow.js"
+    ]
+  },
+  {
+    "id": "workflow.rembg",
+    "name": "Rembg Background Removal",
+    "version": "1.0.0",
+    "description": "One-click background removal via Rembg HTTP service. Supports URL/local file input, multiple segmentation models, Alpha Matting, solid background color, mask output and batch processing.",
+    "author": {
+      "name": "workflow"
+    },
+    "tags": [
+      "Image",
+      "Background Removal",
+      "Rembg",
+      "Matting"
+    ],
+    "type": "server",
+    "hasView": false,
+    "hasWorkflow": true,
+    "path": "rembg",
+    "iconUrl": "plugins/rembg/icon.png",
+    "md5": "de8b44f0e0b339b837ee9568deff70f5",
+    "updatedAt": "2026-11-26T15:50:23.973Z",
+    "files": [
+      "README.md",
+      "actions.js",
+      "icon.png",
+      "info.json",
+      "lang.json",
+      "main.js",
+      "shared.js",
+      "tools.js",
+      "workflow.js"
+    ]
+  },
+  {
+    "id": "workflow.runninghub",
+    "name": "RunningHub",
+    "version": "1.0.0",
+    "description": "RunningHub AI task platform: ComfyUI workflow, AI app, model API video generation (image-to-video / reference-to-video, aggregating Kling/Hailuo/Vidu/Wan/seedance/SkyReels etc.), with task query, cancel, public model list and workflow JSON retrieval",
+    "author": {
+      "name": "workflow"
+    },
+    "tags": [
+      "AI",
+      "Video Generation",
+      "ComfyUI",
+      "RunningHub",
+      "Image-to-Video",
+      "Reference-to-Video"
+    ],
+    "type": "server",
+    "hasView": false,
+    "hasWorkflow": true,
+    "path": "runninghub",
+    "iconUrl": "plugins/runninghub/icon.png",
+    "md5": "297c96ca851ff61321de28fe8dd5f74e",
+    "updatedAt": "2026-11-09T14:47:25.652Z",
+    "files": [
+      "actions.js",
+      "icon.png",
+      "info.json",
+      "lang.json",
+      "main.js",
+      "shared.js",
+      "tools.js",
+      "workflow.js"
+    ]
+  },
+  {
+    "id": "workflow.sam",
+    "name": "SAM Box Segmentation",
+    "version": "1.0.0",
+    "description": "Call a standalone SAM HTTP service with one image and multiple boxes, returning a grayscale mask for each region.",
+    "author": {
+      "name": "workflow"
+    },
+    "tags": [
+      "Image",
+      "Segmentation",
+      "SAM"
+    ],
+    "type": "server",
+    "hasView": false,
+    "hasWorkflow": true,
+    "path": "sam",
+    "iconUrl": "plugins/sam/icon.png",
+    "md5": "ff832ec6c81b1a3cbad46474f4a162a5",
+    "updatedAt": "2026-11-26T15:50:23.973Z",
+    "files": [
+      "README.md",
+      "actions.js",
+      "icon.png",
+      "info.json",
+      "lang.json",
+      "main.js",
+      "package.json",
+      "shared.js",
+      "tools.js",
+      "workflow.js"
+    ]
+  },
+  {
+    "id": "workflow.suno",
+    "name": "Suno AI Music",
+    "version": "1.0.0",
+    "description": "Suno API integration: AI music generation, lyrics generation, audio extension, upload & cover, vocal removal, music video, task query and credits query",
+    "author": {
+      "name": "workflow"
+    },
+    "tags": [
+      "AI",
+      "Music",
+      "Suno",
+      "Lyrics",
+      "Vocal Removal"
+    ],
+    "type": "server",
+    "hasView": false,
+    "hasWorkflow": true,
+    "path": "suno",
+    "iconUrl": "plugins/suno/icon.svg",
+    "md5": "1b3f28a071d843f9ffc2f69d83056a02",
+    "updatedAt": "2026-11-09T14:47:25.659Z",
+    "files": [
+      "README.md",
+      "actions.js",
+      "icon.svg",
+      "info.json",
+      "lang.json",
+      "main.js",
+      "shared.js",
+      "tools.js",
+      "workflow.js"
+    ]
+  },
+  {
+    "id": "workflow.tencent-cos",
+    "name": "Tencent COS",
+    "version": "1.0.1",
+    "description": "Tencent COS object storage with upload, download, delete, list, signed URL, copy, and file metadata operations.",
+    "author": {
+      "name": "workflow"
+    },
+    "tags": [
+      "Cloud Storage",
+      "COS",
+      "Tencent"
+    ],
+    "type": "server",
+    "hasView": false,
+    "hasWorkflow": true,
+    "path": "tencent_cos",
+    "iconUrl": "plugins/tencent_cos/icon.svg",
+    "md5": "5479bce038341420952ec8decfbb7bb0",
+    "updatedAt": "2026-11-14T17:02:43.074Z",
+    "files": [
+      "README.md",
+      "actions.js",
+      "icon.svg",
+      "info.json",
+      "lang.json",
+      "main.js",
+      "package-lock.json",
+      "package.json",
+      "shared.js",
+      "tools.js",
+      "workflow.js"
+    ]
+  },
+  {
+    "id": "workflow.test-plugin",
+    "name": "Test Plugin",
+    "version": "1.0.0",
+    "description": "workflow Web client 插件示例，通过 CDN 加载 runtime 与 view",
+    "author": {
+      "name": "workflow"
+    },
+    "tags": [
+      "测试",
+      "开发",
+      "Web"
+    ],
+    "type": "client",
+    "hasView": true,
+    "hasWorkflow": false,
+    "path": "test-plugin",
+    "iconUrl": "https://raw.githubusercontent.com/hunmer/work-fox/refs/heads/master/plugins/test-plugin/icon.png",
+    "md5": "1a3cefd3eae85902db37486a437f3768",
+    "updatedAt": "2026-11-26T16:01:58.231Z",
+    "files": [
+      "README.md",
+      "view.js",
+      "web-client.js",
+      "web-plugin.json"
+    ]
+  },
+  {
+    "id": "workflow.webview",
+    "name": "Webview",
+    "version": "1.0.0",
+    "description": "Provides a webview workflow node rendered with customView and iframe fallback on Web.",
+    "author": {
+      "name": "workflow"
+    },
+    "tags": [
+      "Webview",
+      "iframe",
+      "customView"
+    ],
+    "type": "server",
+    "hasView": false,
+    "hasWorkflow": true,
+    "path": "webview",
+    "md5": "c1a87a0ef96f74d9e8d18b6ffac44c34",
+    "updatedAt": "2026-11-09T14:47:25.664Z",
+    "files": [
+      "README.md",
+      "actions.js",
+      "info.json",
+      "lang.json",
+      "main.js",
+      "tools.js",
+      "workflow.js"
+    ]
+  },
+  {
+    "id": "workflow.window-manager",
+    "name": "Window Manager",
+    "version": "1.0.0",
+    "description": "Provides workflow nodes for creating, navigating, closing, and taking screenshots of independent browser windows.",
+    "author": {
+      "name": "workflow"
+    },
+    "tags": [
+      "Window",
+      "Browser",
+      "Management"
+    ],
+    "type": "client",
+    "hasView": false,
+    "hasWorkflow": true,
+    "path": "window-manager",
+    "iconUrl": "plugins/window-manager/icon.png",
+    "md5": "b1f97902d28be2d8bc66aadd57703994",
+    "updatedAt": "2026-11-26T16:01:58.237Z",
+    "files": [
+      "README.md",
+      "actions.js",
+      "api.js",
+      "icon.png",
+      "info.json",
+      "lang.json",
+      "main.js",
+      "tools.js",
+      "workflow.js"
+    ]
+  }
+]

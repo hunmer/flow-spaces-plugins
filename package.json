@@ -1,0 +1,10 @@
+{
+  "name": "flow-spaces-plugins",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Flow Spaces workflow plugin templates (Agent Store content)",
+  "scripts": {
+    "build": "node generate-index.mjs"
+  }
+}
