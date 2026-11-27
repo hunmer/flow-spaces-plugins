@@ -5,6 +5,10 @@
   "type": "module",
   "description": "Flow Spaces workflow plugin templates (Agent Store content)",
   "scripts": {
-    "build": "node generate-index.mjs"
+    "build": "node generate-index.mjs",
+    "serve": "http-server . -p 8091 -c-1 --cors"
+  },
+  "devDependencies": {
+    "http-server": "^14.1.1"
   }
 }
