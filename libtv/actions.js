@@ -137,24 +137,36 @@ async function uploadReferenceAssets(env, projectUuid, nodeName, sources, type) 
   for (const [index, source] of sources.entries()) {
     const refName = `${nodeName}-${type === 'image' ? 'ref' : 'vref'}-${index + 1}-${batchId}`
     let directory
+    let stage = 'LibTV upload'
     try {
       let filePath = /^file:\/\//i.test(source) ? fileURLToPath(source) : source
       if (/^https?:\/\//i.test(source)) {
+        stage = 'download'
         directory = await mkdtemp(join(tmpdir(), 'flow-spaces-libtv-'))
         const signal = AbortSignal.timeout(120_000)
         const response = await fetch(source, { signal })
         if (!response.ok || !response.body) {
           await response.body?.cancel()
-          throw new Error(`download failed (HTTP ${response.status})`)
+          throw new Error(`HTTP ${response.status}`)
         }
         filePath = join(directory, 'reference' + referenceExtension(response.url || source, response.headers.get('content-type'), type))
         await pipeline(response.body, createWriteStream(filePath), { signal })
       }
-      const result = await uploadLocalAsset(env, projectUuid, refName, filePath, type)
+      stage = 'LibTV upload'
+      let result = await uploadLocalAsset(env, projectUuid, refName, filePath, type)
+      if (result.code !== 0 && /^request fail(?:ed)?[.!]?$/i.test(extractErrorMessage(result))) {
+        await new Promise(resolve => setTimeout(resolve, 500))
+        const existing = await fetchNodeData(env.cliPath, env.workDir, refName, projectUuid)
+        if (existing && extractUrls(existing).length) {
+          refs.push(refName)
+          continue
+        }
+        result = await uploadLocalAsset(env, projectUuid, refName, filePath, type)
+      }
       if (result.code !== 0) throw new Error(extractErrorMessage(result))
       refs.push(refName)
     } catch (err) {
-      throw new Error(`${type} reference ${index + 1}: ${err.message || err}`)
+      throw new Error(`${type} reference ${index + 1} (${stage}): ${err.message || err}`)
     } finally {
       if (directory) await rm(directory, { recursive: true, force: true })
     }
