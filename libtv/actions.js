@@ -1515,13 +1515,22 @@ module.exports = (t) => [
 
       // 省钱默认值只在默认模型下注入；换模型时仅透传用户显式字段，避免 schema 不兼容
       const explicit = (v) => (v == null || v === '' ? null : String(v))
-      // libtv 服务端要求大写枚举（480P/720P/1080P）；统一把小写归一为大写
-      const normalizeResolution = (v) => {
-        if (v == null || v === '') return null
-        const s = String(v)
-        return /^\d+$/.test(s) ? `${s}P` : s.toUpperCase()
+      const resolutionInput = explicit(args.resolution)?.trim() || (useDefaultModel ? '480p' : null)
+      const resolutionKey = value => value.trim().toUpperCase().replace(/^(\d+)$/, '$1P')
+      const constraint = getVideoModelConstraint(modelName)
+      const schemaResolutions = paramSchema?.resolutions ?? []
+      const allowedResolutions = schemaResolutions.length ? schemaResolutions : constraint?.resolutions
+      const matchedResolution = resolutionInput && allowedResolutions?.find(value => resolutionKey(value) === resolutionKey(resolutionInput))
+      if (resolutionInput && allowedResolutions?.length && !matchedResolution) {
+        return fail(
+          t('message.videoModelResolutionMismatch',
+            `模型 {model} 仅支持分辨率 {allowed}，当前为 {res}。请调整分辨率后重试。`)
+            .replace('{model}', modelName)
+            .replace('{allowed}', allowedResolutions.join(' / '))
+            .replace('{res}', resolutionInput),
+        )
       }
-      const resolution = normalizeResolution(args.resolution) ?? (useDefaultModel ? '480P' : null)
+      const resolution = matchedResolution ?? (/^\d+$/.test(resolutionInput ?? '') ? resolutionKey(resolutionInput) : resolutionInput)
       const duration = args.duration == null || args.duration === '' ? null : Number(args.duration)
       const effDuration = duration != null ? duration : useDefaultModel ? 4 : null
       const enableSound = explicit(args.enableSound) ?? (useDefaultModel ? 'off' : null)
@@ -1535,18 +1544,8 @@ module.exports = (t) => [
       if (!modeType && videoSources.length >= 1) modeType = 'videoEdit2video'
       else if (!modeType && imageSources.length >= 2) modeType = 'frames2video'
       else if (!modeType && imageSources.length === 1) modeType = 'singleImage2video'
-      // 模型输入参数自检：在调用 CLI 前校验 resolution / duration，避免非法参数浪费积分
-      const constraint = getVideoModelConstraint(modelName)
+      // 模型时长校验放在上传和生成之前。
       if (constraint) {
-        if (resolution && !constraint.resolutions.includes(resolution)) {
-          return fail(
-            t('message.videoModelResolutionMismatch',
-              `模型 {model} 仅支持分辨率 {allowed}，当前为 {res}。请调整分辨率后重试。`)
-              .replace('{model}', modelName)
-              .replace('{allowed}', constraint.resolutions.join(' / '))
-              .replace('{res}', resolution),
-          )
-        }
         if (effDuration != null) {
           const dur = Math.floor(effDuration)
           if (constraint.durationValues) {

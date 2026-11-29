@@ -181,7 +181,7 @@ async function fetchModelInfo(cliPath, workDir, modelKey) {
 
 /**
  * 查询视频模型的参数白名单（免费 `libtv model <key>`）。
- * 返回 { fields: Set<originalField>, modes: Set<modeType> | null }；查询失败返回 null（调用方保持透传）。
+ * 返回可用字段、生成模式和分辨率枚举；查询失败返回 null。
  * 服务端会拒绝 schema 未声明的顶层字段（如 H3 系列没有 enableSound）。
  */
 async function fetchVideoParamSchema(cliPath, workDir, modelKey) {
@@ -196,7 +196,11 @@ async function fetchVideoParamSchema(cliPath, workDir, modelKey) {
   }
   const items = props.modeType && props.modeType.items
   const modes = items && typeof items === 'object' ? new Set(Object.keys(items)) : null
-  return { fields, modes }
+  const resolutionEnum = props.resolution?.enum
+  const resolutions = Array.isArray(resolutionEnum)
+    ? resolutionEnum.map(item => typeof item === 'string' ? item : item?.value).filter(value => typeof value === 'string' && value)
+    : []
+  return { fields, modes, resolutions }
 }
 
 /**
@@ -330,29 +334,25 @@ function buildUpdateArgsFromCreate(args) {
  * 生成类节点的 `node create ... --run` 带同名复用。
  * 画布上已存在同名节点时（create 报「已存在」）：
  * 1. 先删除旧节点再重试 create（推荐路径）：旧节点的 modeType / 参考图连线等参数不会被带入本次生成；
- * 2. 删除或重试失败时，回退为默认子命令（更新参数 + --left 确保模式 + --run）复用该节点。
+ * 2. 删除失败时尝试更新现有节点；删除成功后直接返回重建结果。
  */
 async function runNodeWithReuse(cliPath, cliArgs, opts, logger) {
   const res = await runLibtv(cliPath, cliArgs, opts)
   if (res.code === 0) return res
   const message = String(extractErrorMessage(res) || '')
   if (!message.includes('已存在') && !/already\s+exist/i.test(message)) return res
-  const name = cliArgs[2]
-  if (name) {
-    const pi = cliArgs.indexOf('-p')
-    const projectArgs = pi >= 0 && cliArgs[pi + 1] ? ['-p', cliArgs[pi + 1]] : []
-    const del = await runLibtv(cliPath, ['node', 'delete', name, ...projectArgs], opts)
-    if (del.code === 0) {
-      const retryCreate = await runLibtv(cliPath, cliArgs, opts)
-      if (retryCreate.code === 0) {
-        if (logger) logger.info(`deleted stale canvas node "${name}" and recreated`)
-        return retryCreate
-      }
-    }
-    if (logger) logger.info(`stale node "${name}" cleanup failed, fallback to update+run: ${extractErrorMessage(del) || ''}`)
-  }
   const updateArgs = buildUpdateArgsFromCreate(cliArgs)
   if (!updateArgs) return res
+  const name = updateArgs[1]
+  const pi = cliArgs.indexOf('-p')
+  const projectArgs = pi >= 0 && cliArgs[pi + 1] ? ['-p', cliArgs[pi + 1]] : []
+  const del = await runLibtv(cliPath, ['node', 'delete', name, ...projectArgs], opts)
+  if (del.code === 0) {
+    const recreated = await runLibtv(cliPath, cliArgs, opts)
+    if (recreated.code === 0 && logger) logger.info(`deleted stale canvas node "${name}" and recreated`)
+    return recreated
+  }
+  if (logger) logger.info(`stale node "${name}" cleanup failed, fallback to update+run: ${extractErrorMessage(del)}`)
   const retry = await runLibtv(cliPath, updateArgs, opts)
   if (retry.code === 0 && logger) {
     logger.info(`reused existing canvas node via update+run fallback`)
