@@ -360,45 +360,6 @@ async function runNodeWithReuse(cliPath, cliArgs, opts, logger) {
   return retry
 }
 
-/**
- * 编辑图片的参考图节点：把单张图片 URL 写入画布 image 资源节点（免费，不触发生成）。
- * 同名节点已存在时改用默认子命令 -u 更新其 URL。返回 {} 或 { error }。
- */
-async function ensureImageRefNode(cliPath, workDir, projectUuid, nodeName, url, logger) {
-  return ensureResourceRefNode(cliPath, workDir, projectUuid, nodeName, 'image', url, logger)
-}
-
-/**
- * 视频编辑/续写等模式的参考视频节点：把单个视频 URL 写入画布 video 资源节点（免费，不触发生成）。
- * 同名节点已存在时改用默认子命令 -u 更新其 URL。返回 {} 或 { error }。
- */
-async function ensureVideoRefNode(cliPath, workDir, projectUuid, nodeName, url, logger) {
-  return ensureResourceRefNode(cliPath, workDir, projectUuid, nodeName, 'video', url, logger)
-}
-
-async function ensureResourceRefNode(cliPath, workDir, projectUuid, nodeName, nodeType, url, logger) {
-  const urlArg = `url=${JSON.stringify([String(url)])}`
-  const projectArgs = buildProjectArgs(projectUuid)
-  let res = await runLibtv(
-    cliPath,
-    ['node', 'create', nodeName, '-t', nodeType, '-u', urlArg, ...projectArgs],
-    { cwd: workDir },
-  )
-  if (res.code === 0) {
-    if (logger) logger.info(`${nodeType} ref node created: ${nodeName}`)
-    return {}
-  }
-  const message = String(extractErrorMessage(res) || '')
-  if (!message.includes('已存在') && !/already\s+exist/i.test(message)) return { error: message }
-  res = await runLibtv(
-    cliPath,
-    ['node', nodeName, '-u', urlArg, ...projectArgs],
-    { cwd: workDir },
-  )
-  if (res.code !== 0) return { error: extractErrorMessage(res) }
-  if (logger) logger.info(`${nodeType} ref node reused: ${nodeName}`)
-  return {}
-}
 module.exports = {
   DEFAULT_FREE_TIMEOUT,
   DEFAULT_RUN_TIMEOUT,
@@ -422,6 +383,4 @@ module.exports = {
   ensureProjectUuid,
   buildUpdateArgsFromCreate,
   runNodeWithReuse,
-  ensureImageRefNode,
-  ensureVideoRefNode,
 }

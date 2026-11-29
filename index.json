@@ -690,8 +690,8 @@
     "hasWorkflow": true,
     "path": "libtv",
     "iconUrl": "plugins/libtv/icon.png",
-    "md5": "8526786b3094fd556301dbbe9228d523",
-    "updatedAt": "2026-11-25T14:34:08.065Z",
+    "md5": "6d57bf969b60ef3d3fcfad40b147f543",
+    "updatedAt": "2026-11-29T09:07:54.922Z",
     "files": [
       "DEBUG.md",
       "README.md",

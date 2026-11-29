@@ -2,6 +2,13 @@
 // 积分策略：查询/上传/绑定类动作不消耗积分；生成类动作默认使用最低积分消耗配置
 // （图片：Z-image Turbo + 1K 分辨率 + 单张；文本：GVLM 3.1 Flash；
 //  视频：Seedance 2.5 样片模式 480P + 4 秒 + 无声 + 单条；音频：Minimax Speech 2.8 Turbo）。
+const { randomUUID } = require('node:crypto')
+const { createWriteStream } = require('node:fs')
+const { mkdtemp, rm } = require('node:fs/promises')
+const { tmpdir } = require('node:os')
+const { extname, join } = require('node:path')
+const { pipeline } = require('node:stream/promises')
+const { fileURLToPath } = require('node:url')
 const {
   DEFAULT_FREE_TIMEOUT,
   DEFAULT_RUN_TIMEOUT,
@@ -18,8 +25,6 @@ const {
   resolveQualitySetting,
   ensureProjectUuid,
   runNodeWithReuse,
-  ensureImageRefNode,
-  ensureVideoRefNode,
   fetchVideoParamSchema,
   fetchParamSchema,
 } = require('./shared')
@@ -103,6 +108,58 @@ function ok(message, parsed, extra = {}) {
 /** 统一失败返回 */
 function fail(message) {
   return { success: false, message, data: {} }
+}
+
+function uploadLocalAsset(env, projectUuid, nodeName, filePath, type) {
+  return runLibtv(
+    env.cliPath,
+    ['upload', nodeName, '-f', filePath, ...(type ? ['-t', type] : []), ...buildProjectArgs(projectUuid)],
+    { cwd: env.workDir, timeout: DEFAULT_RUN_TIMEOUT },
+  )
+}
+
+function referenceExtension(url, contentType, type) {
+  const mime = (contentType || '').split(';')[0].trim().toLowerCase()
+  const mimeExtensions = {
+    'image/gif': '.gif', 'image/jpeg': '.jpg', 'image/png': '.png', 'image/svg+xml': '.svg',
+    'image/webp': '.webp', 'image/avif': '.avif', 'video/mp4': '.mp4', 'video/quicktime': '.mov',
+    'video/webm': '.webm', 'video/x-matroska': '.mkv', 'video/x-msvideo': '.avi',
+  }
+  const extension = extname(new URL(url).pathname).toLowerCase()
+  if (mimeExtensions[mime]) return mimeExtensions[mime]
+  const supported = type === 'image' ? /^\.(?:avif|bmp|gif|jpe?g|png|svg|tiff?|webp)$/ : /^\.(?:avi|m4v|mkv|mov|mp4|mpeg|mpg|webm)$/
+  return supported.test(extension) ? extension : type === 'image' ? '.png' : '.mp4'
+}
+
+async function uploadReferenceAssets(env, projectUuid, nodeName, sources, type) {
+  const refs = []
+  const batchId = sources.length ? randomUUID().slice(0, 8) : ''
+  for (const [index, source] of sources.entries()) {
+    const refName = `${nodeName}-${type === 'image' ? 'ref' : 'vref'}-${index + 1}-${batchId}`
+    let directory
+    try {
+      let filePath = /^file:\/\//i.test(source) ? fileURLToPath(source) : source
+      if (/^https?:\/\//i.test(source)) {
+        directory = await mkdtemp(join(tmpdir(), 'flow-spaces-libtv-'))
+        const signal = AbortSignal.timeout(120_000)
+        const response = await fetch(source, { signal })
+        if (!response.ok || !response.body) {
+          await response.body?.cancel()
+          throw new Error(`download failed (HTTP ${response.status})`)
+        }
+        filePath = join(directory, 'reference' + referenceExtension(response.url || source, response.headers.get('content-type'), type))
+        await pipeline(response.body, createWriteStream(filePath), { signal })
+      }
+      const result = await uploadLocalAsset(env, projectUuid, refName, filePath, type)
+      if (result.code !== 0) throw new Error(extractErrorMessage(result))
+      refs.push(refName)
+    } catch (err) {
+      throw new Error(`${type} reference ${index + 1}: ${err.message || err}`)
+    } finally {
+      if (directory) await rm(directory, { recursive: true, force: true })
+    }
+  }
+  return refs
 }
 
 /** 从 node --run 终态 JSON 中尽力提取素材 URL（兼容不同节点 data 结构） */
@@ -559,11 +616,7 @@ module.exports = (t) => [
         return fail(t('message.needNodeAndFile', 'Both nodeName and filePath are required.'))
       }
 
-      const res = await runLibtv(
-        env.cliPath,
-        ['upload', nodeName, '-f', filePath, ...buildProjectArgs(args.projectUuid)],
-        { cwd: env.workDir, timeout: DEFAULT_RUN_TIMEOUT },
-      )
+      const res = await uploadLocalAsset(env, args.projectUuid, nodeName, filePath)
       if (res.code !== 0) return fail(extractErrorMessage(res))
       const parsed = parseCliJson(res.stdout)
       ctx.logger.info(`upload ok: ${filePath} -> ${nodeName}`)
@@ -1036,15 +1089,11 @@ module.exports = (t) => [
       })
       if (project.error) return fail(project.error)
 
-      // 参考图：把每张输入 URL 写入画布 image 资源节点（免费，不触发生成）
-      const refNames = []
-      for (let i = 0; i < urls.length; i++) {
-        const refName = `${nodeName}-ref-${i + 1}`
-        const ensured = await ensureImageRefNode(
-          env.cliPath, env.workDir, project.uuid, refName, urls[i], ctx.logger,
-        )
-        if (ensured.error) return fail(ensured.error)
-        refNames.push(refName)
+      let refNames
+      try {
+        refNames = await uploadReferenceAssets(env, project.uuid, nodeName, urls, 'image')
+      } catch (err) {
+        return fail(err.message)
       }
 
       const cliArgs = ['node']
@@ -1374,7 +1423,7 @@ module.exports = (t) => [
         toolRequired: false,
         tooltip: t(
           'field.imageUrls.video.tooltip',
-          'Optional image URLs; each is written to a canvas reference node before generation. Auto-selects singleImage2video (1 image) / frames2video (2+) when modeType is empty.',
+          'Optional image URLs or local paths. Each file is uploaded to the canvas before generation. Auto-selects singleImage2video (1 image) / frames2video (2+) when modeType is empty.',
         ),
       },
       {
@@ -1385,7 +1434,7 @@ module.exports = (t) => [
         toolRequired: false,
         tooltip: t(
           'field.videoUrls.video.tooltip',
-          'Optional reference video URLs (for videoEdit2video / videoExtend2video / mixed2video); each is written to a canvas video reference node before generation.',
+          'Optional video URLs or local paths. Each file is uploaded to the canvas before generation (videoEdit2video / videoExtend2video / mixed2video).',
         ),
       },
       {
@@ -1455,29 +1504,8 @@ module.exports = (t) => [
       })
       if (project.error) return fail(project.error)
 
-      // 图片参考：把每张输入 URL 写入画布 image 资源节点（免费，不触发生成）
-      const imageUrls = toStringArray(args.imageUrls)
-      const refNames = []
-      for (let i = 0; i < imageUrls.length; i++) {
-        const refName = `${nodeName}-ref-${i + 1}`
-        const ensured = await ensureImageRefNode(
-          env.cliPath, env.workDir, project.uuid, refName, imageUrls[i], ctx.logger,
-        )
-        if (ensured.error) return fail(ensured.error)
-        refNames.push(refName)
-      }
-      // 视频参考：把每个视频 URL 写入画布 video 资源节点（视频编辑/续写/全能参考模式）
-      const videoUrls = toStringArray(args.videoUrls)
-      const videoRefNames = []
-      for (let i = 0; i < videoUrls.length; i++) {
-        const refName = `${nodeName}-vref-${i + 1}`
-        const ensured = await ensureVideoRefNode(
-          env.cliPath, env.workDir, project.uuid, refName, videoUrls[i], ctx.logger,
-        )
-        if (ensured.error) return fail(ensured.error)
-        videoRefNames.push(refName)
-      }
-
+      const imageSources = toStringArray(args.imageUrls)
+      const videoSources = toStringArray(args.videoUrls)
 
       const cliArgs = ['node']
       const x = args.x == null || args.x === '' ? null : Number(args.x)
@@ -1504,9 +1532,9 @@ module.exports = (t) => [
       const pSound = schemaAllows('enableSound') ? enableSound : null
       // 未显式指定 modeType 时自动选择：有视频参考=视频编辑，≥2 张图=首尾帧，1 张图=单图参考
       let modeType = explicit(args.modeType)
-      if (!modeType && videoRefNames.length >= 1) modeType = 'videoEdit2video'
-      else if (!modeType && refNames.length >= 2) modeType = 'frames2video'
-      else if (!modeType && refNames.length === 1) modeType = 'singleImage2video'
+      if (!modeType && videoSources.length >= 1) modeType = 'videoEdit2video'
+      else if (!modeType && imageSources.length >= 2) modeType = 'frames2video'
+      else if (!modeType && imageSources.length === 1) modeType = 'singleImage2video'
       // 模型输入参数自检：在调用 CLI 前校验 resolution / duration，避免非法参数浪费积分
       const constraint = getVideoModelConstraint(modelName)
       if (constraint) {
@@ -1550,7 +1578,7 @@ module.exports = (t) => [
       // 显式选择的模式若模型 schema 未开放，则回退自动模式，避免被服务端拒绝
       // text2video 是各模型的隐含默认模式（不一定出现在 schema.items），视为始终支持
       if (modeType && modeType !== 'text2video' && paramSchema && paramSchema.modes && !paramSchema.modes.has(modeType) && explicit(args.modeType)) {
-        const auto = videoRefNames.length >= 1 ? 'videoEdit2video' : refNames.length >= 2 ? 'frames2video' : refNames.length === 1 ? 'singleImage2video' : null
+        const auto = videoSources.length >= 1 ? 'videoEdit2video' : imageSources.length >= 2 ? 'frames2video' : imageSources.length === 1 ? 'singleImage2video' : null
         ctx.logger.info(`modeType ${modeType} not in model schema, fallback to ${auto || 'default'}`)
         // text2video 是各模型的隐含默认模式（不一定出现在 schema.items），可作为安全回退
         modeType = paramSchema.modes.has(auto) ? auto : 'text2video'
@@ -1565,7 +1593,14 @@ module.exports = (t) => [
 
       cliArgs.push('--prompt', prompt)
 
-      const refs = [...refNames, ...videoRefNames, ...toStringArray(args.refNodes)]
+      let refs
+      try {
+        const refNames = await uploadReferenceAssets(env, project.uuid, nodeName, imageSources, 'image')
+        const videoRefNames = await uploadReferenceAssets(env, project.uuid, nodeName, videoSources, 'video')
+        refs = [...refNames, ...videoRefNames, ...toStringArray(args.refNodes)]
+      } catch (err) {
+        return fail(err.message)
+      }
       for (const ref of refs) cliArgs.push('--left', ref)
 
       cliArgs.push(...buildProjectArgs(project.uuid))

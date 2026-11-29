@@ -30,8 +30,8 @@
     "action.scriptStoryboard.description": "为已生成分镜行的脚本节点建分镜图组并逐张生成配图（每张消耗积分）。默认 Seedream 5.0 Lite + 1K（当前可用最低消耗档）。",
     "action.scriptStoryboard.label": "渲染分镜图",
     "field.cliPath.label": "CLI 路径",
-    "field.imageUrls.label": "图片 URL 列表",
-    "field.imageUrls.tooltip": "待编辑的图片 URL，JSON 数组或逗号分隔。",
+    "field.imageUrls.label": "图片 URL 或本地路径",
+    "field.imageUrls.tooltip": "待编辑的图片 URL 或本地路径，支持 JSON 数组或逗号分隔。文件会先上传到 LibTV 画布。",
     "field.cliPath.tooltip": "libtv 可执行文件路径，默认 ~/.libtv/libtv。",
     "field.workDir.label": "工作目录",
     "field.workDir.tooltip": "保存 .libtv/project.json 画布绑定的目录；默认插件配置或 ~/.flow-spaces-libtv。",
@@ -129,7 +129,9 @@
     "message.needNodeType": "必须提供节点类型 nodeType。",
     "message.needNodeAndFile": "必须同时提供节点名与本地文件路径。",
     "message.needNodeAndPrompt": "必须同时提供节点名与提示词。",
-    "field.imageUrls.video.tooltip": "可选图片 URL 列表；生成前逐张写入画布参考图节点，modeType 留空时自动选择 singleImage2video（1 张）/ frames2video（2 张及以上）。"
+    "field.imageUrls.video.tooltip": "可选图片 URL 或本地路径。生成前逐张上传到 LibTV 画布，modeType 留空时按图片数量选择参考模式。",
+    "field.videoUrls.label": "视频 URL 或本地路径",
+    "field.videoUrls.video.tooltip": "可选视频 URL 或本地路径。生成前逐个上传到 LibTV 画布并作为参考视频。"
   },
   "en": {
     "category": "LibTV"
