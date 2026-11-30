@@ -50,6 +50,9 @@ const VIDEO_MODEL_CONSTRAINTS = [
   { match: /(hailuo[\s-]*)?h3/i, resolutions: ['768P', '2K'], duration: [5, 15] },
   { match: /wan[\sx-]*3(\.0)?[\s-]*(prime)/i, resolutions: ['480P', '720P', '1080P'], duration: [2, 30] },
   { match: /wan[\sx-]*3(\.0)?/i, resolutions: ['480P', '720P', '1080P'], duration: [2, 30] },
+  // MAGI-2（SandAI，schema 经 `libtv model magi-2` 核实）：仅 1080P，时长 4-30 秒 slider 默认 5，
+  // modeType 仅 text2video / mixed2video（动态 schema 过滤已覆盖，无需静态表）
+  { match: /magi[\s-]*2/i, resolutions: ['1080P'], duration: [4, 30] },
   { match: /vidu/i, resolutions: ['540P', '720P', '1080P', '2K', '4K'], duration: [3, 16] },
   { match: /pixverse/i, resolutions: ['540P', '720P', '1080P'], duration: null, durationValues: [5, 8, 10] },
 ]
