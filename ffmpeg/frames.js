@@ -80,6 +80,12 @@ module.exports = (t) => [
       ] },
       { key: 'count', label: t('field.frameCount.label', 'Frame Count'), type: 'number', dataType: 'number', default: 8, tooltip: t('field.frameCount.tooltip', 'Number of frames to extract (mode=By Count).') },
       { key: 'fps', label: t('field.fps.label', 'FPS'), type: 'number', dataType: 'number', default: 1, tooltip: t('field.fps.tooltip', 'Frames per second to extract (mode=By FPS).') },
+      { key: 'outputFormat', label: 'Output format', type: 'select', dataType: 'string', default: 'jpg', options: [
+        { label: 'JPEG', value: 'jpg' },
+        { label: 'PNG', value: 'png' },
+      ] },
+      { key: 'startTime', label: 'PNG start (seconds)', type: 'number', dataType: 'number' },
+      { key: 'endTime', label: 'PNG end (seconds)', type: 'number', dataType: 'number' },
       { key: 'maxWidth', label: t('field.maxWidth.label', 'Max Width'), type: 'number', dataType: 'number', tooltip: t('field.maxWidth.tooltip', 'Scale frames to this max width (keeps aspect ratio).') },
       { key: 'maxHeight', label: t('field.maxHeight.label', 'Max Height'), type: 'number', dataType: 'number', tooltip: t('field.maxHeight.tooltip', 'Scale frames to this max height (keeps aspect ratio).') },
       { key: 'ffmpegPath', label: t('field.ffmpegPath.label', 'FFmpeg Path'), type: 'text', dataType: 'string', default: '{{ __config__["workflow.ffmpeg"]["ffmpegPath"] }}', tooltip: t('field.ffmpegPath.tooltip', 'Leave empty to use system PATH.') },
@@ -90,18 +96,39 @@ module.exports = (t) => [
       { key: 'data', type: 'object', dataType: 'object', children: [
         { key: 'frames', type: 'array', dataType: 'array' },
         { key: 'frameCount', type: 'number', dataType: 'number' },
+        { key: 'outputFormat', type: 'string', dataType: 'string' },
         { key: 'dir', type: 'string' },
       ] },
     ],
     run: async (ctx, args) => {
       let inputPath = args.inputPath
       if (!inputPath) return { success: false, message: t('message.inputRequired', 'inputPath is required') }
-      // 规整：/static/uploads/xxx → 本地绝对路径；http(s):// 原样
-      if (ctx.api.resolveInputPath) inputPath = ctx.api.resolveInputPath(inputPath)
 
       const dataDir = ctx.api.getMiniAppDataDir && ctx.api.getMiniAppDataDir()
       if (!dataDir) {
         return { success: false, message: t('message.noDataDir', 'Mini-app data directory unavailable (not called from a mini-app context).') }
+      }
+
+      const png = args.outputFormat === 'png'
+      if (png && args.inputIsDataPath === true) {
+        const resolved = path.resolve(dataDir, inputPath)
+        const isInside = (base, file) => {
+          const relative = path.relative(base, file)
+          return relative && !path.isAbsolute(relative) && relative !== '..' && !relative.startsWith(`..${path.sep}`)
+        }
+        if (path.isAbsolute(inputPath) || !isInside(dataDir, resolved)) {
+          return { success: false, message: 'Invalid MiniApp data input path' }
+        }
+        try {
+          inputPath = await fs.promises.realpath(resolved)
+          if (!isInside(await fs.promises.realpath(dataDir), inputPath)) {
+            return { success: false, message: 'Invalid MiniApp data input path' }
+          }
+        } catch {
+          return { success: false, message: 'MiniApp data input file is missing' }
+        }
+      } else if (ctx.api.resolveInputPath) {
+        inputPath = ctx.api.resolveInputPath(inputPath)
       }
 
       const id = `${Date.now()}_${Math.random().toString(36).slice(2, 8)}`
@@ -119,7 +146,7 @@ module.exports = (t) => [
       // 逐帧 seek 时单独的 vf（scale 滤镜，无则不传 -vf）
       const seekVf = (maxW || maxH) ? [`-vf`, `scale=${maxW || -1}:${maxH || -1}`] : []
       const bin = resolveFfmpegBin(args)
-      const outPattern = path.join(dir, 'frame-%04d.jpg')
+      const outPattern = path.join(dir, png ? 'frame-%08d.png' : 'frame-%04d.jpg')
 
       ctx.logger.info(`按帧截取: ${inputPath} (mode=${mode}, count=${count}, fps=${fps}) -> ${dir}`)
 
@@ -129,7 +156,20 @@ module.exports = (t) => [
         // - count 模式：探测 duration，算 fps = count / duration（探测失败回退 fps=1）
         // - count=1 特殊处理：取中点单帧 seek（fps 滤镜不好控制只出 1 帧）
         let ffArgs
-        if (mode === 'fps') {
+        if (png) {
+          const start = Math.max(0, toNumber(args.startTime) ?? 0)
+          const end = args.endTime == null ? await probeDuration(inputPath, args, ctx) : toNumber(args.endTime)
+          if (end == null || end <= start) throw new Error('Invalid PNG extraction range')
+          const span = end - start
+          const frameLimit = mode === 'count' ? Math.ceil(count) : Math.ceil(span * fps)
+          const sampleRate = mode === 'count' ? frameLimit / span : fps
+          // Preserve the final sample when the rounded duration falls between decoder frames.
+          const filter = `tpad=stop_mode=clone:stop_duration=${(1 / sampleRate).toFixed(9)},fps=${sampleRate.toFixed(9)}:start_time=0:round=up${scalePart}`
+          ffArgs = [
+            '-y', '-ss', start.toFixed(9), '-t', span.toFixed(9), '-i', inputPath,
+            '-vf', filter, '-frames:v', String(frameLimit), '-threads', '1', outPattern,
+          ]
+        } else if (mode === 'fps') {
           ffArgs = ['-y', '-i', inputPath, '-vf', `fps=${fps}${scalePart}`, '-q:v', '2', outPattern]
         } else if (count === 1) {
           // 单帧：取视频中点（避免首末帧边界问题）
@@ -157,15 +197,20 @@ module.exports = (t) => [
         // 收集产物并转成 httpPath
         const entries = await fs.promises.readdir(dir)
         const files = entries
-          .filter((f) => /^frame.*\.jpe?g$/i.test(f))
+          .filter((f) => (png ? /^frame-\d+\.png$/ : /^frame.*\.jpe?g$/i).test(f))
           .sort()
         const frames = []
         for (const f of files) {
           const abs = path.join(dir, f)
           const rel = path.relative(dataDir, abs).split(path.sep).join('/')
-          const buffer = await fs.promises.readFile(abs)
-          const saved = ctx.api.saveMiniAppDataFile && ctx.api.saveMiniAppDataFile(rel, buffer)
-          frames.push(saved?.httpPath || rel)
+          if (png) {
+            // FFmpeg already wrote the PNG into the MiniApp data directory.
+            frames.push(rel)
+          } else {
+            const buffer = await fs.promises.readFile(abs)
+            const saved = ctx.api.saveMiniAppDataFile && ctx.api.saveMiniAppDataFile(rel, buffer)
+            frames.push(saved?.httpPath || rel)
+          }
         }
 
         if (!frames.length) {
@@ -178,6 +223,7 @@ module.exports = (t) => [
           data: {
             frames,
             frameCount: frames.length,
+            outputFormat: png ? 'png' : 'jpg',
             dir: `video-frames/${id}`,
           },
         }
