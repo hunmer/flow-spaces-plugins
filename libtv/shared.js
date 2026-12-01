@@ -181,7 +181,7 @@ async function fetchModelInfo(cliPath, workDir, modelKey) {
 
 /**
  * 查询视频模型的参数白名单（免费 `libtv model <key>`）。
- * 返回可用字段、生成模式和分辨率枚举；查询失败返回 null。
+ * 返回可用字段、生成模式、分辨率枚举和参考视频时长限制；查询失败返回 null。
  * 服务端会拒绝 schema 未声明的顶层字段（如 H3 系列没有 enableSound）。
  */
 async function fetchVideoParamSchema(cliPath, workDir, modelKey) {
@@ -200,7 +200,8 @@ async function fetchVideoParamSchema(cliPath, workDir, modelKey) {
   const resolutions = Array.isArray(resolutionEnum)
     ? resolutionEnum.map(item => typeof item === 'string' ? item : item?.value).filter(value => typeof value === 'string' && value)
     : []
-  return { fields, modes, resolutions }
+  const videoDuration = props.mediaConstraints?.video?.duration
+  return { fields, modes, resolutions, videoDuration }
 }
 
 /**

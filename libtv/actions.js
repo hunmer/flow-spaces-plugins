@@ -2,13 +2,17 @@
 // 积分策略：查询/上传/绑定类动作不消耗积分；生成类动作默认使用最低积分消耗配置
 // （图片：Z-image Turbo + 1K 分辨率 + 单张；文本：GVLM 3.1 Flash；
 //  视频：Seedance 2.5 样片模式 480P + 4 秒 + 无声 + 单条；音频：Minimax Speech 2.8 Turbo）。
+const { execFile } = require('node:child_process')
 const { randomUUID } = require('node:crypto')
 const { createWriteStream } = require('node:fs')
 const { mkdtemp, rm } = require('node:fs/promises')
+const http = require('node:http')
+const https = require('node:https')
 const { tmpdir } = require('node:os')
-const { extname, join } = require('node:path')
+const { extname, join, resolve } = require('node:path')
 const { pipeline } = require('node:stream/promises')
 const { fileURLToPath } = require('node:url')
+const { promisify } = require('node:util')
 const {
   DEFAULT_FREE_TIMEOUT,
   DEFAULT_RUN_TIMEOUT,
@@ -134,7 +138,42 @@ function referenceExtension(url, contentType, type) {
   return supported.test(extension) ? extension : type === 'image' ? '.png' : '.mp4'
 }
 
-async function uploadReferenceAssets(env, projectUuid, nodeName, sources, type) {
+async function openReference(source, signal) {
+  let url = new URL(source)
+  for (let redirects = 0; redirects <= 20; redirects += 1) {
+    const transport = url.protocol === 'https:' ? https : http
+    const response = await new Promise((resolve, reject) => {
+      transport.get(url, { signal, headers: { 'Accept-Encoding': 'identity' } }, resolve).once('error', reject)
+    })
+    const { statusCode, headers } = response
+    if (statusCode >= 200 && statusCode < 300) return { response, url }
+    response.destroy()
+    if (![301, 302, 303, 307, 308].includes(statusCode) || !headers.location) {
+      throw new Error(`HTTP ${statusCode}`)
+    }
+    url = new URL(headers.location, url)
+    if (url.protocol !== 'http:' && url.protocol !== 'https:') throw new Error(`Unsupported redirect protocol: ${url.protocol}`)
+  }
+  throw new Error('Too many redirects')
+}
+
+const execFileAsync = promisify(execFile)
+
+async function probeVideoDuration(filePath, workDir) {
+  try {
+    const { stdout } = await execFileAsync('ffprobe', [
+      '-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0',
+      '-i', resolve(workDir, filePath),
+    ], { timeout: 10_000, windowsHide: true })
+    const duration = Number.parseFloat(stdout)
+    return Number.isFinite(duration) && duration > 0 ? duration : null
+  } catch {
+    // ffprobe 可选，无法读取时由 LibTV 校验素材。
+    return null
+  }
+}
+
+async function uploadReferenceAssets(env, projectUuid, nodeName, sources, type, validateFile) {
   const refs = []
   const batchId = sources.length ? randomUUID().slice(0, 8) : ''
   for (const [index, source] of sources.entries()) {
@@ -147,13 +186,13 @@ async function uploadReferenceAssets(env, projectUuid, nodeName, sources, type) 
         stage = 'download'
         directory = await mkdtemp(join(tmpdir(), 'flow-spaces-libtv-'))
         const signal = AbortSignal.timeout(120_000)
-        const response = await fetch(source, { signal })
-        if (!response.ok || !response.body) {
-          await response.body?.cancel()
-          throw new Error(`HTTP ${response.status}`)
-        }
-        filePath = join(directory, 'reference' + referenceExtension(response.url || source, response.headers.get('content-type'), type))
-        await pipeline(response.body, createWriteStream(filePath), { signal })
+        const { response, url } = await openReference(source, signal)
+        filePath = join(directory, 'reference' + referenceExtension(url, response.headers['content-type'], type))
+        await pipeline(response, createWriteStream(filePath), { signal })
+      }
+      if (validateFile) {
+        stage = 'validation'
+        await validateFile(filePath)
       }
       stage = 'LibTV upload'
       let result = await uploadLocalAsset(env, projectUuid, refName, filePath, type)
@@ -1609,8 +1648,16 @@ module.exports = (t) => [
 
       let refs
       try {
+        const durationLimit = paramSchema?.videoDuration
+        const validateVideo = durationLimit?.action === 'block' ? async (filePath) => {
+          const seconds = await probeVideoDuration(filePath, env.workDir)
+          if (seconds !== null && (seconds < durationLimit.min || seconds > durationLimit.max)) {
+            const message = durationLimit.message || `Video reference duration must be between ${durationLimit.min} and ${durationLimit.max} seconds`
+            throw new Error(`${message} (${seconds}s)`)
+          }
+        } : undefined
+        const videoRefNames = await uploadReferenceAssets(env, project.uuid, nodeName, videoSources, 'video', validateVideo)
         const refNames = await uploadReferenceAssets(env, project.uuid, nodeName, imageSources, 'image')
-        const videoRefNames = await uploadReferenceAssets(env, project.uuid, nodeName, videoSources, 'video')
         refs = [...refNames, ...videoRefNames, ...toStringArray(args.refNodes)]
       } catch (err) {
         return fail(err.message)
