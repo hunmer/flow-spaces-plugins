@@ -1,0 +1,54 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import actions from './imgapi/actions.js'
+
+const [generate, resume] = actions
+const ctx = { logger: { info() {} } }
+const prompt = 'test'
+const image = 'https://example.org/result.gif'
+
+test('ImgAPI workflow', async t => {
+  const original = process.env.IMGAPI_CARD_KEY
+  process.env.IMGAPI_CARD_KEY = '0'.repeat(16)
+  t.after(() => {
+    if (original === undefined) delete process.env.IMGAPI_CARD_KEY
+    else process.env.IMGAPI_CARD_KEY = original
+  })
+  const calls = []
+  let reply = { status: 'succeeded', image }
+  t.mock.method(globalThis, 'fetch', async (url, request) => {
+    calls.push({ url, body: JSON.parse(request.body) })
+    if (reply instanceof Error) throw reply
+    return Response.json({ code: 200, data: reply })
+  })
+
+  const models = generate.properties.find(p => p.key === 'model').options
+  assert.equal(new Set(models.map(m => m.value)).size, 13)
+  for (const { value: model } of models) {
+    const result = await generate.run(ctx, { prompt, model })
+    assert.equal(result.image, image)
+    assert.equal(calls.at(-1).body.model, model)
+  }
+  assert.equal(calls.length, 13)
+  assert.equal(calls[0].body.quality, 'high')
+  await generate.run(ctx, { prompt, model: 'seedream-5.5', resolution: '1.5K',
+    background: 'transparent', urls: image + '\n' + image })
+  const { background, output_format, n, urls } = calls.at(-1).body
+  assert.deepEqual([background, output_format, n, urls], ['transparent', 'png', 1, [image, image]])
+  await assert.rejects(generate.run(ctx, { prompt, resolution: '4K' }), /1K/)
+  await assert.rejects(generate.run(ctx, { prompt, urls: 'http://example.org/a' }), /HTTPS/)
+  await assert.rejects(resume.run(ctx, {}), /ID/)
+  assert.equal(calls.length, 14)
+
+  reply = { status: 'submitted', id: 'task1' }
+  const task = await generate.run(ctx, { prompt, mode: 'submit' })
+  assert.equal(task.taskId, 'task1')
+  assert.match(calls.at(-1).url, /draw\/Async$/)
+  reply = { status: 'succeeded', image }
+  assert.equal((await resume.run(ctx, task)).image, image)
+  assert.match(calls.at(-1).url, /gptimage2\/query$/)
+  assert.equal(calls.at(-1).body.id, 'task1')
+  reply = new Error('disconnect')
+  await assert.rejects(generate.run(ctx, { prompt }), /禁止自动重新提交/)
+  assert.equal(calls.length, 17)
+})

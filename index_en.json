@@ -607,6 +607,34 @@
     ]
   },
   {
+    "id": "workflow.imgapi",
+    "name": "ImgAPI Images",
+    "version": "1.0.0",
+    "description": "Generate images with G-image, B-image or Seedream and resume tasks by ID. Requires IMGAPI_CARD_KEY on the server.",
+    "author": {
+      "name": "workflow"
+    },
+    "tags": [
+      "AI",
+      "ImgAPI",
+      "Image Generation"
+    ],
+    "type": "server",
+    "hasView": false,
+    "hasWorkflow": true,
+    "path": "imgapi",
+    "md5": "c1d1c263bc6c278ca00c6f84f3b66109",
+    "updatedAt": "2026-12-24T08:36:49.261Z",
+    "files": [
+      "actions.js",
+      "client.mjs",
+      "info.json",
+      "main.js",
+      "package.json",
+      "README.md"
+    ]
+  },
+  {
     "id": "workflow.jianying-draft",
     "name": "JianYing Draft Import",
     "version": "1.0.0",

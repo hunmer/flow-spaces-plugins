@@ -607,6 +607,34 @@
     ]
   },
   {
+    "id": "workflow.imgapi",
+    "name": "ImgAPI 生图",
+    "version": "1.0.0",
+    "description": "G-image、B-image、Seedream 文生图、参考图生成与任务续查。服务端需配置 IMGAPI_CARD_KEY。",
+    "author": {
+      "name": "workflow"
+    },
+    "tags": [
+      "AI",
+      "ImgAPI",
+      "图片生成"
+    ],
+    "type": "server",
+    "hasView": false,
+    "hasWorkflow": true,
+    "path": "imgapi",
+    "md5": "c1d1c263bc6c278ca00c6f84f3b66109",
+    "updatedAt": "2026-12-24T08:36:49.261Z",
+    "files": [
+      "actions.js",
+      "client.mjs",
+      "info.json",
+      "main.js",
+      "package.json",
+      "README.md"
+    ]
+  },
+  {
     "id": "workflow.jianying-draft",
     "name": "剪映草稿导入",
     "version": "1.0.0",

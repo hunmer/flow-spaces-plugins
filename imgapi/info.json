@@ -1,0 +1,15 @@
+{
+  "id": "workflow.imgapi",
+  "name": "ImgAPI 生图",
+  "name_en": "ImgAPI Images",
+  "version": "1.0.0",
+  "description": "G-image、B-image、Seedream 文生图、参考图生成与任务续查。服务端需配置 IMGAPI_CARD_KEY。",
+  "description_en": "Generate images with G-image, B-image or Seedream and resume tasks by ID. Requires IMGAPI_CARD_KEY on the server.",
+  "author": { "name": "workflow" },
+  "tags": ["AI", "ImgAPI", "图片生成"],
+  "tags_en": ["AI", "ImgAPI", "Image Generation"],
+  "type": "server",
+  "hasWorkflow": true,
+  "hasView": false,
+  "entries": { "server": "main.js" }
+}
