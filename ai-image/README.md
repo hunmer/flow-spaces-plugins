@@ -8,6 +8,10 @@
 
 插件类型：`server`。
 
+## Gemini 原生接口
+
+当 API 地址为站点根地址或以 `/v1`、`/v1beta` 结尾时，自动模式对 `gemini-nano-banana-3` 使用 `/v1beta/models/{model}:generateContent` 和 `x-goog-api-key`。支持文生图、参考图和比例，不支持蒙版。数量 n 对应 n 次独立请求，可能分别计费。显式指定 apiMode 或完整的 Chat、Responses、Images 端点可覆盖自动选择。
+
 ## 接口约定
 
 | 能力 | 方法 & 路径 | Body | 返回 |

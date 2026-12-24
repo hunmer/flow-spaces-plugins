@@ -23,6 +23,7 @@ const POLL_MAX_ATTEMPTS = 120 // 最长 ~10 分钟
 
 const API_MODES = [
   { label: '自动识别 (按 baseUrl 后缀)', value: 'auto' },
+  { label: 'Gemini generateContent', value: 'gemini' },
   { label: '异步任务 (Images API)', value: 'async_task' },
   { label: 'Chat Completions', value: 'chat_completions' },
   { label: 'Responses', value: 'responses' },
@@ -70,8 +71,8 @@ function getApiMode(args) {
 //   .../chat/completions   → chat_completions
 //   .../images/generations → async_task (文生图)
 //   .../images/edits       → async_task (图生图)
-//   其它(纯 base)          → async_task（默认兼容旧行为）
-function resolveAuto(baseUrl, mode) {
+//   其它(纯 base)          → 按模型选取默认协议
+function resolveAuto(baseUrl, mode, model) {
   if (mode !== 'auto') return { mode, baseUrl }
   const b = String(baseUrl || '').replace(/\?.*$/, '').replace(/\/+$/, '')
   const rules = [
@@ -83,6 +84,7 @@ function resolveAuto(baseUrl, mode) {
     const mat = re.exec(b)
     if (mat) return { mode: m, baseUrl: b.slice(0, mat.index) }
   }
+  if (model === 'gemini-nano-banana-3') return { mode: 'gemini', baseUrl: b }
   return { mode: 'async_task', baseUrl }
 }
 
@@ -90,7 +92,50 @@ function resolveAuto(baseUrl, mode) {
 function resolveRequest(args) {
   const mode = getApiMode(args)
   const rawBase = getBaseUrl(args)
-  return resolveAuto(rawBase, mode)
+  return resolveAuto(rawBase, mode, args.model)
+}
+
+async function runGemini(ctx, args, baseUrl, model, files = []) {
+  if (!args.apiKey) throw new Error('缺少 apiKey')
+  if (args.mask) throw new Error('Gemini 原生模式暂不支持蒙版')
+  const count = Number(args.n || 1)
+  if (!Number.isInteger(count) || count < 1 || count > 10) throw new Error('生成数量应为 1–10')
+  const root = baseUrl.replace(/\/+$/, '').replace(/\/v1(?:beta)?$/, '')
+  const url = root + '/v1beta/models/' + encodeURIComponent(model) + ':generateContent'
+  const parts = files.map(({ buffer, mime }) => ({
+    inlineData: { mimeType: mime, data: buffer.toString('base64') },
+  }))
+  parts.push({ text: args.prompt })
+  const body = {
+    contents: [{ role: 'user', parts }],
+    generationConfig: {
+      responseModalities: ['TEXT', 'IMAGE'],
+      ...(args.aspectRatio && { imageConfig: { aspectRatio: args.aspectRatio } }),
+    },
+  }
+  const images = []
+  for (let i = 0; i < count; i++) {
+    const response = await ctx.api.postJson(url, {
+      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': args.apiKey },
+      body,
+      timeout: getTimeoutMs(args, 180000),
+    })
+    const candidate = response?.candidates?.[0]
+    const before = images.length
+    for (const part of candidate?.content?.parts || []) {
+      const inline = part.inlineData || part.inline_data
+      if (!inline?.data || part.thought) continue
+      const mime = inline.mimeType || inline.mime_type || 'image/png'
+      if (!/^image\/(png|jpeg|jpg|webp)$/i.test(mime)) continue
+      const { httpPath } = ctx.api.savePublicFile(Buffer.from(inline.data, 'base64'), extFromMime(mime))
+      images.push(httpPath)
+    }
+    if (images.length === before) {
+      throw new Error(response?.error?.message || response?.promptFeedback?.blockReason ||
+        'Gemini 未返回图片：' + (candidate?.finishReason || '响应为空'))
+    }
+  }
+  return { success: true, message: '已生成 ' + images.length + ' 张图片', data: { images, model, taskId: '' } }
 }
 
 // buffer → data URI（用于 chat image_url / responses input_image）
@@ -465,7 +510,7 @@ module.exports = (t) => [
         options: API_MODES,
         tooltip: t(
           'field.apiMode.tooltip',
-          'auto: 按 baseUrl 末尾自动识别（…/responses / …/chat/completions / …/images/* ），无后缀则走异步任务；async_task: Images API 轮询；chat_completions: /chat/completions 同步；responses: /responses 同步。',
+          'auto: 按 baseUrl 末尾自动识别（…/responses / …/chat/completions / …/images/* ），无后缀时 gemini-nano-banana-3 走 Gemini 原生协议，其余走异步任务；async_task: Images API 轮询；chat_completions: /chat/completions 同步；responses: /responses 同步。',
         ),
       },
       {
@@ -483,6 +528,7 @@ module.exports = (t) => [
         dataType: 'string',
         default: 'gpt-image-2-all',
         options: [
+          { label: 'gemini-nano-banana-3', value: 'gemini-nano-banana-3' },
           { label: 'gpt-image-2-all', value: 'gpt-image-2-all' },
           { label: 'gpt-image-1', value: 'gpt-image-1' },
           { label: 'sora_image', value: 'sora_image' },
@@ -546,6 +592,7 @@ module.exports = (t) => [
       const model = args.model || 'gpt-image-2-all'
       const prompt = args.prompt
       const { mode, baseUrl } = resolveRequest(args)
+      if (mode === 'gemini') return runGemini(ctx, args, baseUrl, model)
       ctx.logger.info(`文生图 mode=${mode} model=${model} ratio=${args.aspectRatio || '默认'} n=${args.n || 1}`)
       ctx.logger.info(`提示词: ${prompt}`)
 
@@ -646,7 +693,7 @@ module.exports = (t) => [
         options: API_MODES,
         tooltip: t(
           'field.apiMode.tooltip',
-          'auto: 按 baseUrl 末尾自动识别（…/responses / …/chat/completions / …/images/* ），无后缀则走异步任务；async_task: Images API 轮询；chat_completions: /chat/completions 多模态同步；responses: /responses input_image 同步。',
+          'auto: 按 baseUrl 末尾自动识别（…/responses / …/chat/completions / …/images/* ），无后缀时 gemini-nano-banana-3 走 Gemini 原生协议，其余走异步任务；async_task: Images API 轮询；chat_completions: /chat/completions 多模态同步；responses: /responses input_image 同步。',
         ),
       },
       {
@@ -675,6 +722,7 @@ module.exports = (t) => [
         dataType: 'string',
         default: 'gpt-image-2-all',
         options: [
+          { label: 'gemini-nano-banana-3', value: 'gemini-nano-banana-3' },
           { label: 'gpt-image-2-all', value: 'gpt-image-2-all' },
           { label: 'gpt-image-1', value: 'gpt-image-1' },
           { label: 'flux-kontext-pro', value: 'flux-kontext-pro' },
@@ -754,6 +802,8 @@ module.exports = (t) => [
       const model = args.model || 'gpt-image-1'
       const prompt = args.prompt
       const { mode, baseUrl } = resolveRequest(args)
+
+      if (mode === 'gemini') return runGemini(ctx, args, baseUrl, model, files)
 
       // ── chat/completions：多模态 messages 同步取图 ──
       if (mode === 'chat_completions') {

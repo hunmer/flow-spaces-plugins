@@ -19,8 +19,8 @@
     "hasWorkflow": true,
     "path": "ai-image",
     "iconUrl": "plugins/ai-image/icon.svg",
-    "md5": "a26255ddb1fe7f4a3e0d49be094d3af5",
-    "updatedAt": "2026-11-23T14:42:32.078Z",
+    "md5": "af72185c5539f4edeae03e0126571629",
+    "updatedAt": "2026-12-24T03:19:58.972Z",
     "files": [
       "README.md",
       "actions.js",
