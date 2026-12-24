@@ -27,6 +27,7 @@ const common = {
   tool: false,
   outputs: [
     { key: 'image', type: 'image' },
+    { key: 'images', type: 'string[]', dataType: 'string[]' },
     { key: 'taskId', type: 'string' },
     { key: 'status', type: 'string' },
   ],
@@ -35,6 +36,7 @@ const common = {
 function parameters(args) {
   const model = args.model ?? models[0][1]
   const urls = Array.isArray(args.urls) ? args.urls : (args.urls || '').split(/\s+/).filter(Boolean)
+  if (args.requireReference && !urls.length) throw new Error('ImgAPI 编辑图片需要至少一张参考图')
   const options = { model, prompt: args.prompt, urls, aspectRatio: args.aspectRatio || 'auto' }
   for (const key of ['resolution', 'quality']) {
     if (args[key] && args[key] !== 'default') options[key] = args[key]
@@ -68,7 +70,7 @@ async function execute(ctx, args, resume) {
     if (!result?.image && (resume || args.mode !== 'submit')) {
       result = await client.waitForImageTask(taskId)
     }
-    return { image: result.image || '', taskId: result.taskId || '', status: result.status }
+    return { image: result.image || '', images: result.image ? [result.image] : [], taskId: result.taskId || '', status: result.status }
   } catch (error) {
     const id = error.taskId || taskId
     const message = error.message.replaceAll(process.env.IMGAPI_CARD_KEY, '[redacted]')
@@ -87,6 +89,7 @@ module.exports = [
       select('model', '模型', models),
       { key: 'prompt', label: '提示词', type: 'textarea', dataType: 'string', required: true },
       { key: 'urls', label: '参考图 HTTPS 地址（每行一张）', type: 'textarea', dataType: 'string' },
+      { key: 'requireReference', label: '必须提供参考图', type: 'checkbox', dataType: 'boolean', default: false },
       { key: 'mask', label: '蒙版 URL（需参考图）', type: 'text', dataType: 'string' },
       select('aspectRatio', '宽高比', ['auto', '1:1', '3:2', '2:3', '16:9', '9:16', '4:3', '3:4', '21:9', '9:21', '1:3', '3:1', '2:1', '1:2', '5:4', '4:5']),
       select('resolution', '分辨率', [automatic, '1K', '1.5K', '2K', '4K'], 'G-image 2.6 标准版仅 1K，1.5K 仅 Seedream 5.5'),

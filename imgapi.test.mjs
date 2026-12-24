@@ -27,6 +27,7 @@ test('ImgAPI workflow', async t => {
   for (const { value: model } of models) {
     const result = await generate.run(ctx, { prompt, model })
     assert.equal(result.image, image)
+    assert.deepEqual(result.images, [image])
     assert.equal(calls.at(-1).body.model, model)
   }
   assert.equal(calls.length, 13)
@@ -37,6 +38,7 @@ test('ImgAPI workflow', async t => {
   assert.deepEqual([background, output_format, n, urls], ['transparent', 'png', 1, [image, image]])
   await assert.rejects(generate.run(ctx, { prompt, resolution: '4K' }), /1K/)
   await assert.rejects(generate.run(ctx, { prompt, urls: 'http://example.org/a' }), /HTTPS/)
+  await assert.rejects(generate.run(ctx, { prompt, requireReference: true, urls: [] }), /参考图/)
   await assert.rejects(resume.run(ctx, {}), /ID/)
   assert.equal(calls.length, 14)
 
