@@ -42,15 +42,33 @@ test('ImgAPI workflow', async t => {
   await assert.rejects(resume.run(ctx, {}), /ID/)
   assert.equal(calls.length, 14)
 
+  const configKey = 'a'.repeat(16)
+  const configured = { ...ctx, config: { IMGAPI_CARD_KEY: '  ' + configKey + '  ' } }
+  assert.equal(calls[0].body.key, process.env.IMGAPI_CARD_KEY)
   reply = { status: 'submitted', id: 'task1' }
-  const task = await generate.run(ctx, { prompt, mode: 'submit' })
+  const task = await generate.run(configured, { prompt, mode: 'submit' })
+  assert.equal(calls.at(-1).body.key, configKey)
   assert.equal(task.taskId, 'task1')
   assert.match(calls.at(-1).url, /draw\/Async$/)
   reply = { status: 'succeeded', image }
-  assert.equal((await resume.run(ctx, task)).image, image)
+  assert.equal((await resume.run(configured, task)).image, image)
+  assert.equal(calls.at(-1).body.key, configKey)
   assert.match(calls.at(-1).url, /gptimage2\/query$/)
   assert.equal(calls.at(-1).body.id, 'task1')
   reply = new Error('disconnect')
   await assert.rejects(generate.run(ctx, { prompt }), /禁止自动重新提交/)
   assert.equal(calls.length, 17)
+
+  reply = { status: 'succeeded', image }
+  await generate.run({ ...ctx, config: { IMGAPI_CARD_KEY: '   ' } }, { prompt })
+  assert.equal(calls.at(-1).body.key, process.env.IMGAPI_CARD_KEY)
+  await assert.rejects(generate.run({ ...ctx, config: { IMGAPI_CARD_KEY: 'bad' } }, { prompt }), /IMGAPI_CARD_KEY/)
+  assert.equal(calls.length, 18)
+
+  delete process.env.IMGAPI_CARD_KEY
+  await assert.rejects(generate.run(ctx, { prompt }), /IMGAPI_CARD_KEY/)
+  reply = new Error('failed with ' + configKey)
+  await assert.rejects(generate.run(configured, { prompt }), error =>
+    error.message.includes('[redacted]') && !error.message.includes(configKey))
+  assert.equal(calls.at(-1).body.key, configKey)
 })

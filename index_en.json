@@ -609,8 +609,8 @@
   {
     "id": "workflow.imgapi",
     "name": "ImgAPI Images",
-    "version": "1.0.0",
-    "description": "Generate images with G-image, B-image or Seedream and resume tasks by ID. Requires IMGAPI_CARD_KEY on the server.",
+    "version": "1.0.1",
+    "description": "Generate images with G-image, B-image or Seedream and resume tasks by ID. Set IMGAPI_CARD_KEY in plugin settings or on the server.",
     "author": {
       "name": "workflow"
     },
@@ -623,8 +623,8 @@
     "hasView": false,
     "hasWorkflow": true,
     "path": "imgapi",
-    "md5": "13687659db9c27c9eae7e2e8a99df78f",
-    "updatedAt": "2026-12-24T08:46:05.135Z",
+    "md5": "97ed6e12f32cadd71c8bd040cbed272c",
+    "updatedAt": "2026-12-24T09:42:43.487Z",
     "files": [
       "actions.js",
       "client.mjs",

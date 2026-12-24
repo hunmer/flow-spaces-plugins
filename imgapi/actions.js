@@ -54,7 +54,9 @@ function parameters(args) {
 
 async function execute(ctx, args, resume) {
   const { createImgApiClient } = await import('./client.mjs')
-  const client = createImgApiClient()
+  const cardKey = ctx.config?.IMGAPI_CARD_KEY?.trim() || process.env.IMGAPI_CARD_KEY
+  const client = createImgApiClient({ cardKey })
+  const redact = text => String(text).replaceAll(cardKey, '[redacted]')
   let taskId = resume ? String(args.taskId ?? '').trim() : ''
   if (resume && !taskId) throw new Error('请输入原任务 ID')
   try {
@@ -63,7 +65,7 @@ async function execute(ctx, args, resume) {
       result = await client.submitImageTask(parameters(args), {
         onTaskCreated(id) {
           taskId = id
-          ctx.logger.info('ImgAPI taskId=' + id)
+          ctx.logger.info('ImgAPI taskId=' + redact(id))
         },
       })
     }
@@ -73,8 +75,8 @@ async function execute(ctx, args, resume) {
     return { image: result.image || '', images: result.image ? [result.image] : [], taskId: result.taskId || '', status: result.status }
   } catch (error) {
     const id = error.taskId || taskId
-    const message = error.message.replaceAll(process.env.IMGAPI_CARD_KEY, '[redacted]')
-    throw new Error(id ? message + '（ImgAPI taskId=' + id + '）' : message)
+    const message = id ? error.message + '（ImgAPI taskId=' + id + '）' : error.message
+    throw new Error(redact(message))
   }
 }
 

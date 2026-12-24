@@ -610,8 +610,8 @@
   {
     "id": "workflow.imgapi",
     "name": "ImgAPI 生图",
-    "version": "1.0.0",
-    "description": "G-image、B-image、Seedream 文生图、参考图生成与任务续查。服务端需配置 IMGAPI_CARD_KEY。",
+    "version": "1.0.1",
+    "description": "G-image、B-image、Seedream 文生图、参考图生成与任务续查。支持插件密钥或服务端环境变量。",
     "author": {
       "name": "workflow"
     },
@@ -624,8 +624,8 @@
     "hasView": false,
     "hasWorkflow": true,
     "path": "imgapi",
-    "md5": "13687659db9c27c9eae7e2e8a99df78f",
-    "updatedAt": "2026-12-24T08:46:05.135Z",
+    "md5": "97ed6e12f32cadd71c8bd040cbed272c",
+    "updatedAt": "2026-12-24T09:42:43.487Z",
     "files": [
       "actions.js",
       "client.mjs",

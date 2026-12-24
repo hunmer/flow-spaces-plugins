@@ -2,14 +2,25 @@
   "id": "workflow.imgapi",
   "name": "ImgAPI 生图",
   "name_en": "ImgAPI Images",
-  "version": "1.0.0",
-  "description": "G-image、B-image、Seedream 文生图、参考图生成与任务续查。服务端需配置 IMGAPI_CARD_KEY。",
-  "description_en": "Generate images with G-image, B-image or Seedream and resume tasks by ID. Requires IMGAPI_CARD_KEY on the server.",
+  "version": "1.0.1",
+  "description": "G-image、B-image、Seedream 文生图、参考图生成与任务续查。支持插件密钥或服务端环境变量。",
+  "description_en": "Generate images with G-image, B-image or Seedream and resume tasks by ID. Set IMGAPI_CARD_KEY in plugin settings or on the server.",
   "author": { "name": "workflow" },
   "tags": ["AI", "ImgAPI", "图片生成"],
   "tags_en": ["AI", "ImgAPI", "Image Generation"],
   "type": "server",
   "hasWorkflow": true,
   "hasView": false,
+  "config": [
+    {
+      "key": "IMGAPI_CARD_KEY",
+      "label": "IMGAPI_CARD_KEY",
+      "desc": "优先使用此密钥，留空使用服务端同名环境变量。",
+      "type": "string",
+      "sensitive": true,
+      "placeholder": "16 位十六进制密钥",
+      "value": ""
+    }
+  ],
   "entries": { "server": "main.js" }
 }
