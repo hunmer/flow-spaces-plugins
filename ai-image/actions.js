@@ -20,6 +20,8 @@ const RESPONSES_PATH = '/responses'
 const VIDEO_GENERATIONS_PATH = '/video/generations'
 const POLL_INTERVAL = 5000
 const POLL_MAX_ATTEMPTS = 120 // 最长 ~10 分钟
+const MAX_TLS_RETRIES = 5
+const TLS_DISCONNECT = 'Client network socket disconnected before secure TLS connection was established'
 
 const API_MODES = [
   { label: '自动识别 (按 baseUrl 后缀)', value: 'auto' },
@@ -56,6 +58,21 @@ function getHeaders(args) {
   const apiKey = args.apiKey
   if (!apiKey) throw new Error('缺少 apiKey（请填写 Bearer Token）')
   return { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` }
+}
+
+// 仅重试握手前断连。普通 ECONNRESET 可能发生在服务端已接单之后。
+async function withTlsRetry(ctx, submit) {
+  for (let retry = 0; ; retry++) {
+    try {
+      return await submit()
+    } catch (err) {
+      const disconnected = err?.message === TLS_DISCONNECT || err?.cause?.message === TLS_DISCONNECT
+      if (!disconnected || retry >= MAX_TLS_RETRIES) throw err
+      const seconds = 2 ** retry
+      ctx.logger.warning(`TLS 握手中断，${seconds} 秒后重试（${retry + 1}/${MAX_TLS_RETRIES}）`)
+      await new Promise(resolve => setTimeout(resolve, seconds * 1000))
+    }
+  }
 }
 
 // ── 同步接口模式（chat / responses）工具 ─────────────────────
@@ -115,11 +132,11 @@ async function runGemini(ctx, args, baseUrl, model, files = []) {
   }
   const images = []
   for (let i = 0; i < count; i++) {
-    const response = await ctx.api.postJson(url, {
+    const response = await withTlsRetry(ctx, () => ctx.api.postJson(url, {
       headers: { 'Content-Type': 'application/json', 'x-goog-api-key': args.apiKey },
       body,
       timeout: getTimeoutMs(args, 180000),
-    })
+    }))
     const candidate = response?.candidates?.[0]
     const before = images.length
     for (const part of candidate?.content?.parts || []) {
@@ -237,11 +254,11 @@ function extractImagesFromResponsesOutput(output, ctx) {
 async function runChatCompletions(ctx, args, baseUrl, body) {
   const headers = getHeaders(args)
   ctx.logger.info(`chat/completions model=${body.model} 同步请求`)
-  const resp = await ctx.api.postJson(`${baseUrl}${CHAT_COMPLETIONS_PATH}`, {
+  const resp = await withTlsRetry(ctx, () => ctx.api.postJson(`${baseUrl}${CHAT_COMPLETIONS_PATH}`, {
     headers,
     body,
     timeout: getTimeoutMs(args, 180000),
-  })
+  }))
   const choice = resp && resp.choices && resp.choices[0]
   if (!choice) throw new Error(`chat/completions 响应异常: ${JSON.stringify(resp).slice(0, 200)}`)
   // content：字符串（markdown/url/data-uri）或多模态数组（image_url）
@@ -256,11 +273,11 @@ async function runChatCompletions(ctx, args, baseUrl, body) {
 async function runResponses(ctx, args, baseUrl, body) {
   const headers = getHeaders(args)
   ctx.logger.info(`/v1/responses model=${body.model} 同步请求`)
-  const resp = await ctx.api.postJson(`${baseUrl}${RESPONSES_PATH}`, {
+  const resp = await withTlsRetry(ctx, () => ctx.api.postJson(`${baseUrl}${RESPONSES_PATH}`, {
     headers,
     body,
     timeout: getTimeoutMs(args, 180000),
-  })
+  }))
   const output = (resp && resp.output) || []
   const images = extractImagesFromResponsesOutput(output, ctx)
   if (!images.length) {
@@ -433,7 +450,7 @@ async function pollTask(ctx, args, baseUrl, taskId) {
 
 // 提交后兼容两种响应：task_id 异步任务，或直接返回 OpenAI 格式图片数据。
 async function submitAndPoll(ctx, args, baseUrl, submitFn) {
-  const submission = await submitFn()
+  const submission = await withTlsRetry(ctx, submitFn)
   const taskId = pickTaskId(submission)
   if (!taskId) {
     const out = await extractImages(submission, ctx)

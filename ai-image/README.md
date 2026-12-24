@@ -8,6 +8,8 @@
 
 插件类型：`server`。
 
+文生图和图像编辑提交请求时，若 TLS 握手完成前连接被断开，插件会分别等待 1、2、4、8、16 秒，最多重试 5 次。普通连接重置、请求超时和 HTTP 错误不会触发重新提交。
+
 ## Gemini 原生接口
 
 当 API 地址为站点根地址或以 `/v1`、`/v1beta` 结尾时，自动模式对 `gemini-nano-banana-3` 使用 `/v1beta/models/{model}:generateContent` 和 `x-goog-api-key`。支持文生图、参考图和比例，不支持蒙版。数量 n 对应 n 次独立请求，可能分别计费。显式指定 apiMode 或完整的 Chat、Responses、Images 端点可覆盖自动选择。
