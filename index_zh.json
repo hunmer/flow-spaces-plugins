@@ -609,7 +609,7 @@
   {
     "id": "workflow.imgapi",
     "name": "ImgAPI 生图",
-    "version": "1.0.1",
+    "version": "1.0.2",
     "description": "G-image、B-image、Seedream 文生图、参考图生成与任务续查。支持插件密钥或服务端环境变量。",
     "author": {
       "name": "workflow"
@@ -623,8 +623,8 @@
     "hasView": false,
     "hasWorkflow": true,
     "path": "imgapi",
-    "md5": "97ed6e12f32cadd71c8bd040cbed272c",
-    "updatedAt": "2026-12-24T09:42:43.487Z",
+    "md5": "c15c72f251cbb74ce9214e5e1f6b6a59",
+    "updatedAt": "2026-12-25T08:48:30.128Z",
     "files": [
       "actions.js",
       "client.mjs",

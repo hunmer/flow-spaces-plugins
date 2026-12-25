@@ -72,3 +72,24 @@ test('ImgAPI workflow', async t => {
     error.message.includes('[redacted]') && !error.message.includes(configKey))
   assert.equal(calls.at(-1).body.key, configKey)
 })
+
+test('imgapi_query only queries once, including missing tasks with transient codes', async t => {
+  const query = actions.find(action => action.name === 'imgapi_query')
+  const config = { IMGAPI_CARD_KEY: 'a'.repeat(16) }
+  const run = () => query.run({ config }, { taskId: 'remote-1' })
+  const calls = []
+  let response = { code: 500, msg: '任务不存在' }
+  t.mock.method(globalThis, 'fetch', async (url, request) => {
+    assert.match(url, /gptimage2\/query$/)
+    assert.equal(request.method, 'POST')
+    assert.deepEqual(JSON.parse(request.body), { key: config.IMGAPI_CARD_KEY, id: 'remote-1' })
+    calls.push(url)
+    return Response.json(response)
+  })
+  await assert.rejects(run, /任务不存在/)
+  response = { code: 200, data: { status: 'processing' } }
+  assert.equal((await run()).status, 'processing')
+  response.data = { status: 'succeeded', image }
+  assert.equal((await run()).image, image)
+  assert.equal(calls.length, 3)
+})

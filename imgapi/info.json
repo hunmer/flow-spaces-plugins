@@ -2,7 +2,7 @@
   "id": "workflow.imgapi",
   "name": "ImgAPI 生图",
   "name_en": "ImgAPI Images",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "description": "G-image、B-image、Seedream 文生图、参考图生成与任务续查。支持插件密钥或服务端环境变量。",
   "description_en": "Generate images with G-image, B-image or Seedream and resume tasks by ID. Set IMGAPI_CARD_KEY in plugin settings or on the server.",
   "author": { "name": "workflow" },

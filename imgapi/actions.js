@@ -52,7 +52,7 @@ function parameters(args) {
   return options
 }
 
-async function execute(ctx, args, resume) {
+async function execute(ctx, args, resume, queryOnly = false) {
   const { createImgApiClient } = await import('./client.mjs')
   const cardKey = ctx.config?.IMGAPI_CARD_KEY?.trim() || process.env.IMGAPI_CARD_KEY
   const client = createImgApiClient({ cardKey })
@@ -61,6 +61,14 @@ async function execute(ctx, args, resume) {
   if (resume && !taskId) throw new Error('请输入原任务 ID')
   try {
     let result
+    if (queryOnly) {
+      const data = await client.queryImageTask(taskId)
+      const status = String(data.status || '').toLowerCase()
+      if (status === 'succeeded' && data.image) return { taskId, status, image: data.image, images: [data.image] }
+      if (status === 'processing' || status === 'submitted') return { taskId, status, image: '', images: [] }
+      if (status === 'not_found') throw new Error('任务不存在')
+      throw new Error(data.failure_reason || data.error || data.msg || data.message || '未获取到生成结果')
+    }
     if (!resume) {
       result = await client.submitImageTask(parameters(args), {
         onTaskCreated(id) {
@@ -109,5 +117,14 @@ module.exports = [
     description: '仅轮询已有任务，等待出图，不重新提交。',
     properties: [{ key: 'taskId', label: '任务 ID', type: 'text', dataType: 'string', required: true }],
     run: (ctx, args) => execute(ctx, args, true),
+  },
+  {
+    ...common,
+    name: 'imgapi_query',
+    tool: { name: 'imgapi_query' },
+    label: 'ImgAPI 查询一次',
+    description: '按原任务 ID 查询一次状态和图片，不轮询、不提交新任务。',
+    properties: [{ key: 'taskId', label: '任务 ID', type: 'text', dataType: 'string', required: true }],
+    run: (ctx, args) => execute(ctx, args, true, true),
   },
 ]
