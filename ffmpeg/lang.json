@@ -1,5 +1,7 @@
 {
   "zh": {
+    "action.exportQueue.label": "视频导出队列",
+    "action.exportQueue.description": "提交、查看或取消当前小应用的时间线导出任务。",
     "category": "FFmpeg",
     "config.ffmpegPath.tooltip": "FFmpeg可执行文件路径，留空则使用系统PATH中的ffmpeg",
     "action.formatConvert.label": "格式转换",
@@ -47,6 +49,8 @@
     "message.demuxFailed": "分离失败: {error}"
   },
   "en": {
+    "action.exportQueue.label": "Video export queue",
+    "action.exportQueue.description": "Queue, monitor or cancel timeline exports for the current mini-app.",
     "category": "FFmpeg",
     "config.ffmpegPath.tooltip": "FFmpeg executable path. Leave empty to use system PATH.",
     "action.formatConvert.label": "Format Convert",

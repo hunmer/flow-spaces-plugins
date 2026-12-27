@@ -376,4 +376,15 @@ module.exports = (t) => [
   },
   // 帧处理 action（按帧截取 + 自定义命令），产物写入 mini-app data 目录
   ...(frameActions(t)),
+  {
+    name: 'ffmpeg_export_queue',
+    label: t('action.exportQueue.label', 'Video export queue'),
+    description: t('action.exportQueue.description', 'Queue, monitor or cancel timeline exports for the current mini-app.'),
+    category: t('category', 'FFmpeg'),
+    icon: 'Film',
+    tool: false,
+    properties: [],
+    outputs: [{ key: 'jobs', type: 'array', dataType: 'array' }],
+    run: require('./exports').handle,
+  },
 ]

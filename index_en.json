@@ -509,7 +509,7 @@
   {
     "id": "workflow.ffmpeg",
     "name": "FFmpeg Audio/Video Processing",
-    "version": "1.0.0",
+    "version": "1.1.0",
     "description": "FFmpeg-based audio/video processing with format conversion, merge, and demux support.",
     "author": {
       "name": "workflow"
@@ -524,11 +524,12 @@
     "hasWorkflow": true,
     "path": "ffmpeg",
     "iconUrl": "plugins/ffmpeg/icon.svg",
-    "md5": "41ed68ec021ec474a73883361ca9912c",
-    "updatedAt": "2026-11-14T17:02:41.473Z",
+    "md5": "8388f48e76a7622c09b895a864856b93",
+    "updatedAt": "2026-12-27T18:18:19.698Z",
     "files": [
       "README.md",
       "actions.js",
+      "exports.js",
       "frames.js",
       "icon.svg",
       "info.json",

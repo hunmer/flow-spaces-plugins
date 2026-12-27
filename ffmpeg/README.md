@@ -106,3 +106,9 @@ audioFormat = mp3
 
 - 运行时依赖：`@ts-ffmpeg/fluent-ffmpeg` ^2.2.6
 - 系统依赖：FFmpeg（[安装说明](https://ffmpeg.org/download.html)）
+
+## 小应用后台导出（1.1.0）
+
+视频分镜通过 `ffmpeg_export_queue` 提交分镜（`enqueue`）、查询状态（`list`）或按任务 ID 取消（`cancel`）。任务按应用隔离并顺序执行，进度由 FFmpeg 的 `out_time_us` 与项目时长计算。取消执行中的任务会终止对应子进程并清理临时文件，取消等待项不影响当前执行。
+
+记录和成片保存在小应用的 `data/video-output/`。关闭小应用不影响服务端编码。服务端重启后，下一次访问队列时会标记中断的任务并继续等待项。
