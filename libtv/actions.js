@@ -1599,10 +1599,11 @@ module.exports = (t) => [
       else if (!modeType && imageSources.length >= 2) modeType = 'frames2video'
       else if (!modeType && imageSources.length === 1) modeType = 'singleImage2video'
       // 模型时长校验放在上传和生成之前。
-      if (constraint) {
+      const durationRange = paramSchema?.duration ?? constraint?.duration
+      if (durationRange || constraint?.durationValues) {
         if (effDuration != null) {
           const dur = Math.floor(effDuration)
-          if (constraint.durationValues) {
+          if (constraint?.durationValues) {
             if (!constraint.durationValues.includes(dur)) {
               return fail(
                 t('message.videoModelDurationValues',
@@ -1612,13 +1613,13 @@ module.exports = (t) => [
                   .replace('{dur}', String(dur)),
               )
             }
-          } else if (dur < constraint.duration[0] || dur > constraint.duration[1]) {
+          } else if (dur < durationRange[0] || dur > durationRange[1]) {
             return fail(
               t('message.videoModelDurationRange',
                 `模型 {model} 时长范围为 {min}-{max} 秒，当前为 {dur} 秒。请调整时长后重试。`)
                 .replace('{model}', modelName)
-                .replace('{min}', String(constraint.duration[0]))
-                .replace('{max}', String(constraint.duration[1]))
+                .replace('{min}', String(durationRange[0]))
+                .replace('{max}', String(durationRange[1]))
                 .replace('{dur}', String(dur)),
             )
           }

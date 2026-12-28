@@ -201,7 +201,9 @@ async function fetchVideoParamSchema(cliPath, workDir, modelKey) {
     ? resolutionEnum.map(item => typeof item === 'string' ? item : item?.value).filter(value => typeof value === 'string' && value)
     : []
   const videoDuration = props.mediaConstraints?.video?.duration
-  return { fields, modes, resolutions, videoDuration }
+  const { min, max } = props.duration || {}
+  const duration = Number.isFinite(min) && Number.isFinite(max) ? [min, max] : null
+  return { fields, modes, resolutions, videoDuration, duration }
 }
 
 /**

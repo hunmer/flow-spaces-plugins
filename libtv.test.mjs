@@ -11,11 +11,11 @@ function load(name, imports = {}) {
   return module.exports
 }
 
-async function generate(modeType, count, modes) {
+async function generate(modeType, count, modes, duration = 6) {
   const shared = load('shared', { child_process: {
     execFile(_, args, options, done) {
       assert.deepEqual(args, ['model', 'kling-v4-5'])
-      const properties = { modeType: { items: modes }, resolution: { enum: ['480p', '1080p'] } }
+      const properties = { duration: { min: 3, max: 45, originalField: 'duration' }, modeType: { items: modes }, resolution: { enum: ['480p', '1080p'] } }
       done(null, JSON.stringify({ schema: { properties } }), '')
     },
   } })
@@ -32,7 +32,7 @@ async function generate(modeType, count, modes) {
   } })( (_, fallback) => fallback)
   const action = actions.find(a => a.name === 'libtv_generate_video')
   const result = await action.run({ logger: { info() {} } }, {
-    nodeName: 'test', model: 'kling-v4-5', prompt: 'test', resolution: '480', duration: 6,
+    nodeName: 'test', model: 'kling-v4-5', prompt: 'test', resolution: '480', duration,
     modeType, imageUrls: Array.from({ length: count }, (_, i) => i + '.png'),
   })
   return { result, calls }
@@ -57,4 +57,17 @@ test('没有兼容单图模式时在上传和生成前报错', async () => {
   assert.match(result.message, /不支持当前参考模式/)
   assert.equal(result.success, false)
   assert.deepEqual(calls, [])
+})
+
+test('可灵 4.5 优先采用模型声明的 3–45 秒范围，越界时不上传素材', async () => {
+  for (const duration of [2, 3, 31, 45, 46]) {
+    const { result, calls } = await generate('frames2video', 1, { frames2video: [1, 2] }, duration)
+    if (duration < 3 || duration > 45) {
+      assert.match(result.message, /3.*45/)
+      assert.deepEqual(calls, [])
+    } else {
+      assert.equal(result.success, true, result.message)
+      assert.ok(calls.at(-1).includes('duration=' + duration))
+    }
+  }
 })
