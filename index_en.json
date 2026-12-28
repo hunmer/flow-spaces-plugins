@@ -1166,7 +1166,7 @@
   {
     "id": "workflow.seko",
     "name": "Seko Canvas and Storyboard",
-    "version": "2.0.0",
+    "version": "2.1.0",
     "description": "Use Seko directly via OAuth and MCP for canvas, image, video and storyboard workflows. Confirm requests inside the workflow.",
     "author": {
       "name": "workflow"
@@ -1177,11 +1177,11 @@
       "MCP"
     ],
     "type": "server",
-    "hasView": false,
+    "hasView": true,
     "hasWorkflow": true,
     "path": "seko",
-    "md5": "52cfdff772437768fc9752925121fb1c",
-    "updatedAt": "2026-12-28T13:22:38.787Z",
+    "md5": "dd424bbfeeb6e0e4a1c549dd24c1c7c9",
+    "updatedAt": "2026-12-28T13:29:34.200Z",
     "files": [
       "README.md",
       "card.js",
@@ -1192,6 +1192,8 @@
       "package-lock.json",
       "package.json",
       "tools.js",
+      "view.html",
+      "view.js",
       "workflow.js"
     ]
   },

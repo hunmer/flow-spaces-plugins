@@ -1,0 +1,73 @@
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  :root { color-scheme: light dark; font: 14px/1.6 system-ui, sans-serif; color: light-dark(#19202c,#edf1f7); }
+  body { margin: 0; padding: 8px 2px; }
+  header, footer { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  h1 { margin: 0 auto 0 0; font-size: 18px; letter-spacing: -.03em; }
+  section { border: 1px solid light-dark(#dce1e8,#3e454e); border-radius: 18px; padding: 20px; margin: 14px 0; }
+  strong { display: flex; align-items: center; gap: 8px; font-size: 16px; }
+  strong::before { content: ''; width: 9px; height: 9px; border-radius: 50%; background: #98a2b2; }
+  strong.online::before { background: #15b481; }
+  p, small { color: light-dark(#5c6677,#acb8c9); overflow-wrap: anywhere; }
+  p { margin: 6px 0 18px; }
+  small { display: block; font-size: 13px; }
+  button { border: 1px solid light-dark(#dce1e8,#485461); border-radius: 10px; background: transparent; color: inherit; font: inherit; padding: 6px 14px; cursor: pointer; }
+  button:hover { filter: brightness(.9); }
+  button:disabled { opacity: .55; cursor: wait; }
+  #primary { background: light-dark(#172131,#e6edfa); color: light-dark(white,#172131); border-color: transparent; }
+  #logout { color: light-dark(#b42318,#ffaba4); }
+  #notice { margin-top: 12px; }
+</style>
+<header><h1>Seko 账户</h1><button id="refresh">刷新状态</button></header>
+<section>
+  <strong id="state" role="status">正在检查登录状态…</strong>
+  <p id="identity"></p>
+  <footer>
+    <button id="primary" hidden>登录并授权</button>
+    <button id="logout" hidden>退出登录</button>
+  </footer>
+</section>
+<small>此账号供本机服务的所有 Seko 工作流使用。更换账号后，新请求将使用新账号的积分。</small>
+<small id="notice" role="status"></small>
+<script>
+  const $ = id => document.getElementById(id)
+  let current
+  let confirming = false
+  async function run(action) {
+    confirming = false
+    $('logout').textContent = '退出登录'
+    document.querySelectorAll('button').forEach(button => button.disabled = true)
+    $('notice').textContent = ['login', 'switchAccount'].includes(action)
+      ? '请在服务所在电脑的浏览器中完成授权。若自动选中原账号，请先在 Seko 官网切换账号。'
+      : action === 'logout' ? '正在退出…' : '正在核实账户…'
+    try {
+      const next = await flowPlugin.call(action)
+      $('state').textContent = next.loggedIn ? '已登录' : '未登录'
+      $('state').classList.toggle('online', next.loggedIn)
+      $('identity').textContent = next.loggedIn ? '用户 ID　' + next.userId : '登录后即可在工作流中使用 Seko。'
+      $('notice').textContent = next.revokeFailed ? '已清除本机登录，未能确认远端令牌是否撤销。'
+        : action === 'switchAccount' && next.userId === current?.userId ? '仍是原账号，请在 Seko 官网切换账号后重试。' : ''
+      current = next
+    } catch (error) {
+      $('state').textContent = '暂时无法确认登录状态'
+      $('state').classList.remove('online')
+      $('identity').textContent = ''
+      $('notice').textContent = error.message
+      current = null
+    } finally {
+      $('primary').hidden = false
+      $('primary').textContent = current?.loggedIn ? '切换账号' : '登录并授权'
+      $('logout').hidden = current?.loggedIn === false
+      document.querySelectorAll('button').forEach(button => button.disabled = false)
+    }
+  }
+  $('refresh').onclick = () => run('status')
+  $('primary').onclick = () => run(current?.loggedIn ? 'switchAccount' : 'login')
+  $('logout').onclick = () => {
+    if (confirming) return run('logout')
+    confirming = true
+    $('logout').textContent = '确认退出'
+    $('notice').textContent = '退出将影响共用此账号的工作流。点击刷新可取消。'
+  }
+  run('status')
+</script>

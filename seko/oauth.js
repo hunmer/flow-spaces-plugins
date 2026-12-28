@@ -12,7 +12,7 @@ const client_id = 'seko-codex-plugin'
 const directory = join(homedir(), '.flow-spaces-seko')
 const file = join(directory, 'oauth.json')
 const random = () => randomBytes(32).toString('base64url')
-const loginHint = '请先在本机运行「Seko 账户授权」节点'
+const loginHint = '请在 Seko 插件界面中登录授权'
 
 async function load() {
   try {
@@ -43,7 +43,7 @@ async function exchange(params) {
   return tokens.access_token
 }
 
-function authorize() {
+function authorize(switchAccount) {
   const verifier = random()
   const state = random()
   const path = '/callback/' + random().slice(0, 12)
@@ -74,6 +74,7 @@ function authorize() {
         try {
           const code = query.get('code')
           if (!code) throw new Error('Seko 授权已取消或被拒绝')
+          if (refresh) await refresh.catch(() => {})
           await exchange({ grant_type: 'authorization_code', redirect_uri, code, code_verifier: verifier })
           res.end('Seko 授权成功，请返回 Flow Spaces。')
           finish()
@@ -85,6 +86,7 @@ function authorize() {
       })
       const params = new URLSearchParams({
         response_type: 'code', client_id, state, redirect_uri, resource,
+        ...(switchAccount ? { prompt: 'select_account' } : {}),
         code_challenge_method: 'S256', code_challenge: createHash('sha256').update(verifier).digest('base64url'),
       })
       const url = issuer + '/oauth2/authorize?' + params
@@ -99,17 +101,20 @@ function authorize() {
 
 let login
 let refresh
-async function signIn() {
-  if (!login) login = authorize().finally(() => { login = null })
+let signingOut = false
+async function signIn(switchAccount = false) {
+  if (signingOut) throw new Error('正在退出登录')
+  if (!login) login = authorize(switchAccount).finally(() => { login = null })
   return login
 }
 
 async function accessToken(rejected) {
   const tokens = await load()
-  if (!tokens) throw new Error(loginHint)
+  if (!tokens || signingOut) throw new Error(loginHint)
   if (tokens.access_token !== rejected && (!tokens.expires_at || tokens.expires_at > Date.now() + 60000)) {
     return tokens.access_token
   }
+  if (login) throw new Error('正在授权，请稍后重试')
   if (!tokens.refresh_token) throw new Error(loginHint)
   if (!refresh) {
     refresh = exchange({ grant_type: 'refresh_token', refresh_token: tokens.refresh_token })
@@ -118,4 +123,22 @@ async function accessToken(rejected) {
   return refresh
 }
 
-module.exports = { signIn, accessToken, resource }
+async function signOut() {
+  if (login || signingOut) throw new Error('正在处理账户操作，请稍后重试')
+  signingOut = true
+  try {
+    if (refresh) await refresh.catch(() => {})
+    const tokens = await load()
+    await fs.rm(file, { force: true })
+    const results = await Promise.allSettled(['refresh_token', 'access_token'].filter(key => tokens?.[key]).map(key =>
+      fetch(issuer + '/oauth2/revoke', {
+        method: 'POST', redirect: 'error', signal: AbortSignal.timeout(10000),
+        body: new URLSearchParams({ client_id, token: tokens[key], token_type_hint: key }),
+      })))
+    return { loggedIn: false, revokeFailed: results.some(r => r.status === 'rejected' || !r.value.ok) }
+  } finally {
+    signingOut = false
+  }
+}
+
+module.exports = { signIn, signOut, accessToken, resource, hasCredentials: async () => Boolean((await load())?.access_token) }

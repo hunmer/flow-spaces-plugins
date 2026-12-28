@@ -17,7 +17,7 @@ async function authorizedFetch(url, init) {
 }
 
 module.exports = async function withSeko(run) {
-  const client = new Client({ name: 'flow-spaces-seko', version: '2.0.0' }, {
+  const client = new Client({ name: 'flow-spaces-seko', version: '2.1.0' }, {
     capabilities: { extensions: { 'io.modelcontextprotocol/ui': { mimeTypes: ['text/html;profile=mcp-app'] } } },
   })
   const transport = new StreamableHTTPClientTransport(new URL(resource), { fetch: authorizedFetch })

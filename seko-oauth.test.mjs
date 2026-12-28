@@ -19,7 +19,14 @@ test('独立授权校验 state，MCP 遇到 401 刷新令牌后只重试一次',
   const withSeko = require('./seko/client')
   const network = globalThis.fetch
   const grants = []
+  const revoked = []
+  const view = require('./seko/view')
+  assert.deepEqual(await view.actions.status(), { loggedIn: false })
   t.mock.method(globalThis, 'fetch', async (url, init) => {
+    if (String(url).endsWith('/oauth2/revoke')) {
+      revoked.push(init.body.get('token_type_hint'))
+      return new Response(null, { status: 200 })
+    }
     if (String(url).endsWith('/oauth2/token')) {
       grants.push(init.body.get('grant_type'))
       assert.equal(init.body.get('resource'), resource)
@@ -29,9 +36,13 @@ test('独立授权校验 state，MCP 遇到 401 刷新令牌后只重试一次',
     assert.equal(String(url), resource)
     const bearer = init.headers.get('authorization')
     if (bearer === 'Bearer access1') return new Response(null, { status: 401 })
-    assert.equal(bearer, 'Bearer access2')
+    assert.equal(bearer, 'Bearer access' + grants.length)
     if (init.method === 'GET') return new Response(null, { status: 405 })
-    const { method, id } = JSON.parse(init.body)
+    const { method, id, params } = JSON.parse(init.body)
+    if (params?.name === 'doctor') return Response.json({
+      jsonrpc: '2.0', id,
+      result: { content: [], structuredContent: { connected: true, user_id: 'user' + grants.length, private: 'hidden' } },
+    })
     if (method === 'notifications/initialized') return new Response(null, { status: 202 })
     const results = {
       initialize: { protocolVersion: '2025-06-18', capabilities: { tools: {}, resources: {} }, serverInfo: { name: 'seko', version: '1' } },
@@ -57,4 +68,17 @@ test('独立授权校验 state，MCP 遇到 401 刷新令牌后只重试一次',
     assert.equal((await read('ui://seko/test')).contents[0].text, 'html')
   })
   assert.deepEqual(grants, ['authorization_code', 'refresh_token'])
+  assert.deepEqual(await view.actions.status(), { loggedIn: true, userId: 'user2' })
+  const secondBrowser = new Promise(resolve => { opened = resolve })
+  const switching = view.actions.switchAccount()
+  const next = (await secondBrowser).searchParams
+  assert.equal(next.get('prompt'), 'select_account')
+  const redirect = new URL(next.get('redirect_uri'))
+  redirect.searchParams.set('code', 'second')
+  redirect.searchParams.set('state', next.get('state'))
+  assert.equal((await network(redirect)).status, 200)
+  assert.deepEqual(await switching, { loggedIn: true, userId: 'user3' })
+  assert.deepEqual(await view.actions.logout(), { loggedIn: false, revokeFailed: false })
+  assert.deepEqual(revoked.sort(), ['access_token', 'refresh_token'])
+  assert.deepEqual(await view.actions.status(), { loggedIn: false })
 })

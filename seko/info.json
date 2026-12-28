@@ -3,14 +3,14 @@
   "name": "Seko 画布与短剧",
   "name_zh": "Seko 画布与短剧",
   "name_en": "Seko Canvas and Storyboard",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "description": "内置 Seko OAuth 授权，直连官方 MCP，管理画布、准备图片和视频生成、导入短剧分镜并查询任务。在工作流内使用官方卡片确认。",
   "description_en": "Use Seko directly via OAuth and MCP for canvas, image, video and storyboard workflows. Confirm requests inside the workflow.",
   "author": { "name": "workflow" },
   "tags": ["Seko", "AI", "MCP"],
   "type": "server",
   "hasWorkflow": true,
-  "hasView": false,
+  "hasView": true,
   "entries": { "server": "main.js", "workflow": "workflow.js", "tools": "tools.js" },
   "config": []
 }

@@ -1167,7 +1167,7 @@
   {
     "id": "workflow.seko",
     "name": "Seko 画布与短剧",
-    "version": "2.0.0",
+    "version": "2.1.0",
     "description": "内置 Seko OAuth 授权，直连官方 MCP，管理画布、准备图片和视频生成、导入短剧分镜并查询任务。在工作流内使用官方卡片确认。",
     "author": {
       "name": "workflow"
@@ -1178,11 +1178,11 @@
       "MCP"
     ],
     "type": "server",
-    "hasView": false,
+    "hasView": true,
     "hasWorkflow": true,
     "path": "seko",
-    "md5": "52cfdff772437768fc9752925121fb1c",
-    "updatedAt": "2026-12-28T13:22:38.787Z",
+    "md5": "dd424bbfeeb6e0e4a1c549dd24c1c7c9",
+    "updatedAt": "2026-12-28T13:29:34.200Z",
     "files": [
       "README.md",
       "card.js",
@@ -1193,6 +1193,8 @@
       "package-lock.json",
       "package.json",
       "tools.js",
+      "view.html",
+      "view.js",
       "workflow.js"
     ]
   },

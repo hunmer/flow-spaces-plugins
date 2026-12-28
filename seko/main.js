@@ -120,4 +120,7 @@ function action([name, label, required = '', optional = '']) {
   }
 }
 
-exports.activate = context => context.registerActions(definitions.map(action))
+exports.activate = context => {
+  context.registerActions(definitions.map(action))
+  context.registerView?.(require('./view'))
+}
