@@ -6,7 +6,7 @@ const { createInterface } = require('node:readline')
 const validId = id => typeof id === 'string' && /^[a-zA-Z0-9-]{12,64}$/.test(id)
 const end = clip => Math.round((clip.start + clip.duration) * 1000) / 1000
 
-function movieCommand(width, height, clips, music) {
+function movieCommand(width, height, clips, music, musicOffset = 0) {
   const inputs = [], filters = [], video = [], audio = [];
   const format = width % 2 || height % 2 ? 'yuv444p' : 'yuv420p';
   const frames = seconds => Math.round(seconds * 30);
@@ -14,9 +14,9 @@ function movieCommand(width, height, clips, music) {
     if (!path || /["\x00-\x1f]/.test(path) || !/^(https?:\/\/|\/|[A-Za-z]:[\\/])/i.test(path)) throw Error('无效的媒体路径');
     return inputs.push(path) - 1;
   }
-  function sound(index, start, duration) {
+  function sound(index, start, duration, offset = 0) {
     const label = '[a' + audio.length + ']';
-    filters.push('[' + index + ':a:0]atrim=duration=' + duration + ',asetpts=PTS-STARTPTS,aresample=48000,' +
+    filters.push('[' + index + ':a:0]atrim=' + (offset ? 'start=' + offset + ':' : '') + 'duration=' + duration + ',asetpts=PTS-STARTPTS,aresample=48000,' +
       'aformat=channel_layouts=stereo,adelay=' + Math.round(start * 1000) + ':all=1' + label);
     audio.push(label);
   }
@@ -28,21 +28,24 @@ function movieCommand(width, height, clips, music) {
       filters.push('color=c=0x07080a:s=' + width + 'x' + height + ':r=30,format=' + format + ',trim=end_frame=' + (start - cursor) + gap);
       video.push(gap);
     }
+    if (stop <= start) { cursor = stop; continue; }
     const index = input(clip.path);
     const label = '[v' + video.length + ']';
+    const skip = frames(clip.offset || 0);
     let chain = '[' + index + ':v:0]setpts=PTS-STARTPTS,scale=' + width + ':' + height +
       ':force_original_aspect_ratio=decrease,pad=' + width + ':' + height + ':(ow-iw)/2:(oh-ih)/2:0x07080a,setsar=1,' +
-      'fps=30,tpad=stop_mode=clone:stop=-1,trim=end_frame=' + (stop - start);
+      'fps=30,tpad=stop_mode=clone:stop=-1,trim=' + (skip ? 'start_frame=' + skip + ':' : '') +
+      'end_frame=' + (skip + stop - start) + (skip ? ',setpts=PTS-STARTPTS' : '');
     if (clip.overlay) {
       chain += '[base' + index + '];[base' + index + '][' + input(clip.overlay) + ':v:0]overlay=0:0:format=auto';
     }
     filters.push(chain + ',format=' + format + label);
-    if (clip.audio) sound(index, clip.start, clip.duration);
+    if (clip.audio) sound(index, clip.start, clip.duration, clip.offset);
     video.push(label);
     cursor = stop;
   }
   const duration = end(clips.at(-1));
-  if (music) sound(input(music), 0, duration);
+  if (music) sound(input(music), 0, duration, musicOffset);
   filters.push(video.join('') + 'concat=n=' + video.length + ':v=1:a=0,setpts=N/(30*TB)[out]');
   if (audio.length) filters.push(audio.join('') + 'amix=inputs=' + audio.length +
     ':normalize=0,apad,atrim=duration=' + duration + '[mix]');
@@ -54,9 +57,10 @@ function movieCommand(width, height, clips, music) {
 
 // 每个应用独立调度。只接受结构化分镜和本次任务的暂存文件，命令与输出路径由插件生成。
 function plan(root, args, api) {
-  const { id, width, height, clips, music, boardId, title } = args
+  const { id, width, height, clips, music, musicOffset = 0, boardId, title } = args
   if (!validId(id) || !boardId || !Array.isArray(clips) || !clips.length ||
       ![width, height].every(n => Number.isInteger(n) && n > 0 && n <= 8192)) throw Error('无效的导出参数')
+  if (!Number.isFinite(musicOffset) || musicOffset < 0) throw Error('无效的配乐起点')
   const files = new Set()
   function source(url) {
     if (typeof url !== 'string') throw Error('无效的素材')
@@ -70,14 +74,16 @@ function plan(root, args, api) {
   }
   let cursor = 0
   const segments = clips.map(clip => {
-    const { start, duration } = clip
-    if (!Number.isFinite(start) || !Number.isFinite(duration) || duration < 0.1 || start < cursor) throw Error('无效的片段时间')
+    const { start, duration, offset = 0 } = clip
+    if (!Number.isFinite(offset) || offset < 0) throw Error('无效的素材起点')
+    if (!Number.isFinite(start) || !Number.isFinite(duration) || duration < 0.001 || start < cursor) throw Error('无效的片段时间')
     cursor = end(clip)
-    return { start, duration, path: source(clip.path), video: !!clip.video, overlay: clip.overlay && source(clip.overlay) }
+    return { start, duration, offset, path: source(clip.path), video: !!clip.video, overlay: clip.overlay && source(clip.overlay) }
   })
+  if (Math.round(cursor * 30) < 1) throw Error('请至少选择一帧')
   const track = music && source(music)
   return { id, boardId, title: String(title), width, height, duration: cursor, createdAt: Date.now(),
-    status: 'queued', progress: 0, input: { segments, track, files: [...files] } }
+    status: 'queued', progress: 0, input: { segments, track, musicOffset, files: [...files] } }
 }
 
 function createQueue(root, config) {
@@ -142,7 +148,7 @@ function createQueue(root, config) {
         clip.audio = audio.get(clip.path)
       }
       const output = path.join(root, job.id + '.mp4')
-      await run(ffmpeg, [...movieCommand(job.width, job.height, segments, track), '-n', output], line => {
+      await run(ffmpeg, [...movieCommand(job.width, job.height, segments, track, job.input.musicOffset), '-n', output], line => {
         const value = /^out_time_us=(\d+)$/.exec(line)
         if (value) job.progress = Math.min(99, Math.floor(Number(value[1]) / 10000 / job.duration))
       })
@@ -177,7 +183,7 @@ function createQueue(root, config) {
       }
     }
     void advance()
-    return { success: true, jobs: jobs.map(({ input, ...info }) => info).reverse() }
+    return { success: true, supportsRange: true, jobs: jobs.map(({ input, ...info }) => info).reverse() }
   }
 }
 

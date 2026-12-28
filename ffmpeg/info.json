@@ -3,7 +3,7 @@
   "name": "FFmpeg音视频处理",
   "name_zh": "FFmpeg音视频处理",
   "name_en": "FFmpeg Audio/Video Processing",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "icon": "icon.svg",
   "description": "基于FFmpeg的音视频处理，支持格式转换、音视频合并、音视频分离",
   "description_zh": "基于FFmpeg的音视频处理，支持格式转换、音视频合并、音视频分离",

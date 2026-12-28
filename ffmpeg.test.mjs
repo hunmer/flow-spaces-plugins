@@ -60,3 +60,13 @@ test('真实编码按顺序执行，取消进行中和排队任务后继续下�
   assert.deepEqual(fs.readdirSync(output).sort(), ['exports.json', third + '.mp4']);
   assert.deepEqual(JSON.parse(fs.readFileSync(join(output, 'exports.json'))).reverse(), read());
 });
+
+test('导出选区同步裁切视频、片段原声和独立配乐', async () => {
+  const { movieCommand } = await import('./ffmpeg/exports.js');
+  const args = movieCommand(320, 180, [
+    { path: '/clip.mp4', start: 0, duration: 1, offset: 1.5, audio: true },
+  ], '/music.wav', 5.5).join(' ');
+  assert.match(args, /trim=start_frame=45:end_frame=75,setpts=PTS-STARTPTS/);
+  assert.match(args, /atrim=start=1.5:duration=1,/);
+  assert.match(args, /atrim=start=5.5:duration=1,/);
+});
