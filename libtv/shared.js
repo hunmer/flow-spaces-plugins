@@ -195,7 +195,7 @@ async function fetchVideoParamSchema(cliPath, workDir, modelKey) {
     if (v && typeof v === 'object' && typeof v.originalField === 'string') fields.add(v.originalField)
   }
   const items = props.modeType && props.modeType.items
-  const modes = items && typeof items === 'object' ? new Set(Object.keys(items)) : null
+  const modes = items && typeof items === 'object' ? items : null
   const resolutionEnum = props.resolution?.enum
   const resolutions = Array.isArray(resolutionEnum)
     ? resolutionEnum.map(item => typeof item === 'string' ? item : item?.value).filter(value => typeof value === 'string' && value)

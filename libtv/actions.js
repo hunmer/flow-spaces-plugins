@@ -1628,13 +1628,28 @@ module.exports = (t) => [
       const ratio = explicit(args.ratio)
       const pRatio = schemaAllows('ratio') ? ratio : null
 
-      // 显式选择的模式若模型 schema 未开放，则回退自动模式，避免被服务端拒绝
-      // text2video 是各模型的隐含默认模式（不一定出现在 schema.items），视为始终支持
-      if (modeType && modeType !== 'text2video' && paramSchema && paramSchema.modes && !paramSchema.modes.has(modeType) && explicit(args.modeType)) {
-        const auto = videoSources.length >= 1 ? 'videoEdit2video' : imageSources.length >= 2 ? 'frames2video' : imageSources.length === 1 ? 'singleImage2video' : null
-        ctx.logger.info(`modeType ${modeType} not in model schema, fallback to ${auto || 'default'}`)
-        // text2video 是各模型的隐含默认模式（不一定出现在 schema.items），可作为安全回退
-        modeType = paramSchema.modes.has(auto) ? auto : 'text2video'
+      // 可灵 4.5 的 frames2video 接受 1–2 张图，未单列 singleImage2video。
+      // 有媒体输入时只能回退到模型支持的媒体模式，不能退回纯文生视频。
+      const modes = paramSchema?.modes
+      const images = imageSources.length
+      const videos = videoSources.length
+      if (modes && modeType && (modeType === 'text2video' ? images || videos : !Object.hasOwn(modes, modeType))) {
+        const candidates = videos ? ['videoEdit2video', 'mixed2video']
+          : images ? [
+            ...(images === 1 ? ['singleImage2video'] : []),
+            ...(modeType === 'mixed2video' ? ['image2video', 'frames2video'] : ['frames2video', 'image2video']),
+            'mixed2video',
+          ] : []
+        const fallback = candidates.find(key => {
+          if (!Object.hasOwn(modes, key)) return false
+          const range = modes[key]
+          return videos || !Array.isArray(range) || range.length !== 2 || (images >= range[0] && images <= range[1])
+        })
+        if (!fallback && (images || videos || toStringArray(args.refNodes).length)) {
+          return fail(`模型 ${modelName} 不支持当前参考模式 ${modeType}（图片 ${images}，视频 ${videos}），请调整参考素材或模型`)
+        }
+        ctx.logger.info(`modeType ${modeType} -> ${fallback || 'text2video'} (images=${images}, videos=${videos})`)
+        modeType = fallback || 'text2video'
       }
       if (modeType) cliArgs.push('-s', `modeType=${modeType}`)
       if (pResolution) cliArgs.push('-s', `resolution=${pResolution}`)
@@ -1668,7 +1683,7 @@ module.exports = (t) => [
       cliArgs.push('--run')
 
       ctx.logger.info(
-        `generate video: model=${modelName} res=${resolution || 'default'} dur=${effDuration ?? 'default'} sound=${enableSound || 'default'} count=${count} refs=${refs.length}`,
+        `generate video: model=${modelName} mode=${modeType || 'default'} res=${resolution || 'default'} dur=${effDuration ?? 'default'} sound=${enableSound || 'default'} count=${count} refs=${refs.length}`,
       )
       // 视频生成耗时明显长于图片，放宽到 2× DEFAULT_RUN_TIMEOUT
       const res = await runNodeWithReuse(env.cliPath, cliArgs, {
