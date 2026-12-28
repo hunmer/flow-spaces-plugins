@@ -48,8 +48,12 @@ module.exports = async function withSeko(cli, run) {
     const { data } = await request('mcpServerStatus/list', { threadId, serverName: 'seko' })
     const server = data.find(s => s.name === 'seko')
     if (!server || !Object.keys(server.tools).length) throw new Error(server?.toolsError || '请安装 seko@seko 并运行 codex mcp login seko')
+    if (server.httpUrl !== 'https://seko.sensetime.com/seko-api/seko-agent-canvas/v1/mcp/seko') {
+      throw new Error('请使用官方 Seko MCP 服务')
+    }
     return await run(Object.values(server.tools), (tool, args) =>
-      request('mcpServer/tool/call', { threadId, server: 'seko', tool, arguments: args }))
+      request('mcpServer/tool/call', { threadId, server: 'seko', tool, arguments: args }),
+      uri => request('mcpServer/resource/read', { threadId, server: 'seko', uri }))
   } finally {
     lines.close()
     child.stdin.end()

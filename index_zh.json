@@ -1166,8 +1166,8 @@
   {
     "id": "workflow.seko",
     "name": "Seko 画布与短剧",
-    "version": "1.0.0",
-    "description": "复用本机 Codex 的 Seko 授权，管理画布、准备图片和视频生成、导入短剧分镜并查询任务。需在 Codex 卡片确认。",
+    "version": "1.1.0",
+    "description": "复用本机 Codex 的 Seko 授权，管理画布、准备图片和视频生成、导入短剧分镜并查询任务。在工作流内使用官方卡片确认。",
     "author": {
       "name": "workflow"
     },
@@ -1180,10 +1180,11 @@
     "hasView": false,
     "hasWorkflow": true,
     "path": "seko",
-    "md5": "f579e7387831911bdfb55f29f8254f85",
-    "updatedAt": "2026-12-28T12:53:24.497Z",
+    "md5": "ebf12ddbe9affc2486b0245601f1d8d9",
+    "updatedAt": "2026-12-28T12:58:55.993Z",
     "files": [
       "README.md",
+      "card.js",
       "client.js",
       "info.json",
       "main.js",

@@ -1,3 +1,4 @@
+const { cardHandler } = require('./card')
 const withSeko = require('./client')
 
 const video = 'canvas_id prompt video_model vision_ratio_id resolution_type duration node_label'
@@ -77,7 +78,7 @@ function action([name, label, required = '', optional = '']) {
       try {
         const tool = name === 'call_tool' ? args.toolName : name
         const params = parameters(properties, args)
-        return await withSeko(args.cliPath, async (catalog, call) => {
+        return await withSeko(ctx.config?.cliPath || args.cliPath, async (catalog, call, read) => {
           const tools = catalog.filter(t => !t._meta?.ui?.visibility || t._meta.ui.visibility.includes('model'))
           if (name === 'list_tools') return { success: true, message: '已连接 Seko', data: { tools } }
           const spec = tools.find(t => t.name === tool)
@@ -86,8 +87,20 @@ function action([name, label, required = '', optional = '']) {
           const text = result.content?.find(item => item.type === 'text')?.text
           if (result.isError) throw new Error(text || 'Seko 调用失败')
           const data = result.structuredContent ?? { content: result.content }
-          const pending = data.status === 'pending' || data.state === 'pending' ||
+          const uri = spec._meta?.ui?.resourceUri
+          const state = data.operation ?? data.story_import ?? data.batch
+          const pending = state?.status === 'pending' || data.batch?.operation_ids?.length > 0 || data.status === 'pending' || data.state === 'pending' ||
             (spec._meta?.ui?.resourceUri && data.can_confirm != null)
+          if (pending && uri?.startsWith('ui://seko/') && ctx.showMcpCard) {
+            const resource = await read(uri)
+            const html = resource.contents.find(item => item.uri === uri)?.text
+            if (!html) throw new Error('Seko 未返回卡片 HTML')
+            const response = await ctx.showMcpCard({ title: 'Seko · ' + label, html, result }, cardHandler(data, call))
+            const output = response.structuredContent
+            const final = output.operation ?? output.story_import ?? output.batch
+            const cancelled = ['cancelled', 'canceled'].includes(final.status)
+            return { success: !cancelled, message: cancelled ? '已取消' : 'Seko 已确认', data: output, resume: '' }
+          }
           return {
             success: true, data,
             message: pending ? '等待确认，请将 resume 发到 Codex 恢复卡片' : 'Seko 调用完成',
