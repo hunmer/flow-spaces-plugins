@@ -1,8 +1,10 @@
 const { cardHandler } = require('./card')
+const { signIn } = require('./oauth')
 const withSeko = require('./client')
 
 const video = 'canvas_id prompt video_model vision_ratio_id resolution_type duration node_label'
 const definitions = [
+  ['authorize', 'Seko 账户授权'],
   ['list_tools', '查看工具与参数'],
   ['list_canvases', '列出画布'],
   ['create_canvas', '新建画布', 'name idempotency_key'],
@@ -64,7 +66,7 @@ function parameters(properties, args) {
 function action([name, label, required = '', optional = '']) {
   const properties = [required, optional].flatMap((keys, i) =>
     keys ? keys.split(' ').map(key => field(key, i === 0)) : [])
-  if (name !== 'list_tools') properties.push({
+  if (name !== 'list_tools' && name !== 'authorize') properties.push({
     key: 'extra', label: '工具参数（JSON 对象，独立字段优先）', type: 'textarea', dataType: 'object',
   })
   return {
@@ -76,9 +78,13 @@ function action([name, label, required = '', optional = '']) {
     }),
     async run(ctx, args = {}) {
       try {
+        if (name === 'authorize') {
+          await signIn()
+          return { success: true, message: 'Seko 授权成功', data: {} }
+        }
         const tool = name === 'call_tool' ? args.toolName : name
         const params = parameters(properties, args)
-        return await withSeko(ctx.config?.cliPath || args.cliPath, async (catalog, call, read) => {
+        return await withSeko(async (catalog, call, read) => {
           const tools = catalog.filter(t => !t._meta?.ui?.visibility || t._meta.ui.visibility.includes('model'))
           if (name === 'list_tools') return { success: true, message: '已连接 Seko', data: { tools } }
           const spec = tools.find(t => t.name === tool)
@@ -103,9 +109,8 @@ function action([name, label, required = '', optional = '']) {
           }
           return {
             success: true, data,
-            message: pending ? '等待确认，请将 resume 发到 Codex 恢复卡片' : 'Seko 调用完成',
-            resume: pending ? '@Seko 卡片未显示，请使用原工具 ' + tool +
-              ' 和以下原始参数恢复确认卡片，保留幂等键并等待我确认。' + JSON.stringify(params) : '',
+            message: pending ? '待确认，请在支持卡片的工作流中使用原参数恢复' : 'Seko 调用完成',
+            resume: pending ? JSON.stringify({ tool, arguments: params }) : '',
           }
         })
       } catch (error) {

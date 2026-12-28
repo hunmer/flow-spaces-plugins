@@ -1,62 +1,39 @@
-const { spawn } = require('node:child_process')
-const { existsSync } = require('node:fs')
-const { createInterface } = require('node:readline')
-const bundled = '/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex'
+const { Client } = require('@modelcontextprotocol/sdk/client/index.js')
+const { StreamableHTTPClientTransport } = require('@modelcontextprotocol/sdk/client/streamableHttp.js')
+const { accessToken, resource } = require('./oauth')
 
-module.exports = async function withSeko(cli, run) {
-  const child = spawn(cli || (existsSync(bundled) ? bundled : 'codex'), ['app-server'], {
-    stdio: ['pipe', 'pipe', 'ignore'],
-  })
-  const lines = createInterface({ input: child.stdout })
-  let id = 0
-  let pending
-  const fail = error => pending?.reject(error)
-  child.on('error', fail)
-  child.stdin.on('error', fail)
-  child.on('exit', code => fail(new Error('Codex 已退出，请检查 CLI 版本和路径，退出码 ' + code)))
-  function send(message) {
-    child.stdin.write(JSON.stringify(message) + '\n')
+async function authorizedFetch(url, init) {
+  if (String(url) !== resource) throw new Error('Seko MCP 地址不匹配')
+  const send = token => {
+    const headers = new Headers(init.headers)
+    headers.set('Authorization', 'Bearer ' + token)
+    return fetch(url, { ...init, headers, redirect: 'error' })
   }
-  lines.on('line', line => {
-    let msg
-    try { msg = JSON.parse(line) } catch { return }
-    if (msg.method) {
-      if (msg.id != null) send({ id: msg.id, error: { code: -32601, message: 'Interactive request unsupported' } })
-      return
-    }
-    if (msg.id !== id || !pending) return
-    if (msg.error) fail(new Error(msg.error.message))
-    else pending.resolve(msg.result)
+  const token = await accessToken()
+  const response = await send(token)
+  if (response.status !== 401) return response
+  await response.body?.cancel()
+  return send(await accessToken(token))
+}
+
+module.exports = async function withSeko(run) {
+  const client = new Client({ name: 'flow-spaces-seko', version: '2.0.0' }, {
+    capabilities: { extensions: { 'io.modelcontextprotocol/ui': { mimeTypes: ['text/html;profile=mcp-app'] } } },
   })
-  async function request(method, params) {
-    const timer = setTimeout(() => fail(new Error(method + ' 超时')), method === 'mcpServer/tool/call' ? 1200000 : 60000)
-    try {
-      return await new Promise((resolve, reject) => {
-        pending = { resolve, reject }
-        send({ id: ++id, method, params })
-      })
-    } finally {
-      clearTimeout(timer)
-      pending = null
-    }
-  }
+  const transport = new StreamableHTTPClientTransport(new URL(resource), { fetch: authorizedFetch })
   try {
-    await request('initialize', { clientInfo: { name: 'flow_spaces', version: '1.0.0' }, capabilities: { experimentalApi: true } })
-    send({ method: 'initialized' })
-    const { thread } = await request('thread/start', { ephemeral: true, approvalPolicy: 'never', sandbox: 'read-only' })
-    const threadId = thread.id
-    const { data } = await request('mcpServerStatus/list', { threadId, serverName: 'seko' })
-    const server = data.find(s => s.name === 'seko')
-    if (!server || !Object.keys(server.tools).length) throw new Error(server?.toolsError || '请安装 seko@seko 并运行 codex mcp login seko')
-    if (server.httpUrl !== 'https://seko.sensetime.com/seko-api/seko-agent-canvas/v1/mcp/seko') {
-      throw new Error('请使用官方 Seko MCP 服务')
-    }
-    return await run(Object.values(server.tools), (tool, args) =>
-      request('mcpServer/tool/call', { threadId, server: 'seko', tool, arguments: args }),
-      uri => request('mcpServer/resource/read', { threadId, server: 'seko', uri }))
+    await client.connect(transport)
+    const tools = []
+    let cursor
+    do {
+      const page = await client.listTools({ cursor })
+      tools.push(...page.tools)
+      cursor = page.nextCursor
+    } while (cursor)
+    return await run(tools,
+      (name, args) => client.callTool({ name, arguments: args }, undefined, { timeout: 1200000 }),
+      uri => client.readResource({ uri }))
   } finally {
-    lines.close()
-    child.stdin.end()
-    child.kill()
+    await client.close()
   }
 }

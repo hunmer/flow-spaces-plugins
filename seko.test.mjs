@@ -6,7 +6,7 @@ const require = createRequire(import.meta.url)
 const client = require.resolve('./seko/client')
 require(client)
 let calls = 0
-require.cache[client].exports = async (_, run) => run([
+require.cache[client].exports = async run => run([
   { name: 'generate_image', _meta: { ui: { resourceUri: 'ui://seko/generation/v2.html' } } },
   { name: 'confirm_generation', _meta: { ui: { visibility: ['app'] } } },
 ], async (tool, args) => {
