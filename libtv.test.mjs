@@ -396,3 +396,52 @@ test('并发复用一次上传，重载后校验画布、内容、过期节点�
   await q.video([file, file])
   assert.deepEqual(q.inputs.at(-1), ['i-4', 'i-5'])
 })
+
+test('视频回查只读取指定画布，区分运行中、无结果、完成和未找到', async () => {
+  const id = '10000000-0000-4000-8000-000000000001'
+  const name = '工作流生成视频-' + id
+  const taskId = '20261229165403806955225'
+  const calls = []
+  const url = 'https://example.org/video.mp4'
+  let data
+  const action = load('actions', { './shared': {
+    ...load('shared'), cliExists: () => true, resolveWorkDir: () => '.', readBoundProjectUuid: () => 'bound',
+    runLibtv: async (_, args) => {
+      calls.push(args)
+      return { code: 0, stdout: JSON.stringify(data ? { name, nodeKey: 'v-abc', nodeType: 'video', data } : { count: 0 }) }
+    },
+  } })((_, fallback) => fallback).find(a => a.name === 'libtv_query_video')
+  const query = (queryTask, projectUuid) => action.run({ config: {} }, { queryTask, projectUuid })
+  assert.equal((await query(taskId)).success, false)
+  assert.equal((await query('--run')).success, false)
+  assert.equal((await query(id, '--run')).success, false)
+  assert.equal((await query(id)).task.status, 'not_found')
+  data = { taskInfo: { taskId, loading: true, progressPercent: 80 }, url: [url] }
+  const running = await query(id, 'original')
+  assert.equal(running.task.status, 'running')
+  assert.deepEqual(running.urls, [])
+  data = { taskInfo: { taskId, status: 2, loading: false, progressPercent: 100 }, url: [] }
+  assert.equal((await query(id)).task.status, 'missing_result')
+  data.url.push(url)
+  const done = await query('v-abc')
+  assert.equal(done.task.status, 'completed')
+  assert.equal(done.task.taskId, taskId)
+  assert.deepEqual(done.urls, [url])
+  assert.deepEqual(calls, [['node', name, '-p', 'bound'], ['node', name, '-p', 'original'],
+    ['node', name, '-p', 'bound'], ['node', 'v-abc', '-p', 'bound']])
+})
+
+test('生成视频写回失败保留 CLI 任务 ID 和画布标识', async () => {
+  const action = load('actions', { './shared': {
+    ...load('shared'), cliExists: () => true, resolveWorkDir: () => '.',
+    resolveModelName: async () => ({ modelName: 'mock', modelKey: 'mock' }), fetchVideoParamSchema: async () => null,
+    ensureProjectUuid: async () => ({ uuid: 'board' }),
+    runNodeWithReuse: async () => ({ code: 1, stderr: '[run] task=20261229165403806955225\nnodesBatch 写回失败' }),
+  } })((_, fallback) => fallback).find(a => a.name === 'libtv_generate_video')
+  const result = await action.run({ logger: { info() {} } }, { nodeName: 'clip', prompt: 'test' })
+  assert.equal(result.success, false)
+  assert.equal(result.message, 'nodesBatch 写回失败')
+  assert.equal(result.task.taskId, '20261229165403806955225')
+  assert.equal(result.task.projectUuid, 'board')
+  assert.equal(result.task.nodeName, 'clip')
+})

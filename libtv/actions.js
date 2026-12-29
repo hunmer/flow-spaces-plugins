@@ -29,6 +29,7 @@ const {
   buildProjectArgs,
   resolveQualitySetting,
   ensureProjectUuid,
+  readBoundProjectUuid,
   runNodeWithReuse,
   fetchVideoParamSchema,
   fetchParamSchema,
@@ -38,6 +39,13 @@ const commonOutputs = [
   { key: 'success', type: 'boolean', dataType: 'boolean' },
   { key: 'message', type: 'string', dataType: 'string' },
   { key: 'data', type: 'object', dataType: 'object' },
+]
+
+const videoOutputs = [
+  ...commonOutputs,
+  { key: 'urls', type: 'string[]', dataType: 'string[]' },
+  { key: 'poster', type: 'string', dataType: 'string' },
+  { key: 'task', type: 'object', dataType: 'object' },
 ]
 
 /** 画布范围 + 工作目录的公共入参（toolProperties 追加在动作自身字段之后） */
@@ -1427,6 +1435,52 @@ module.exports = (t) => [
     },
   },
 
+  {
+    name: 'libtv_query_video',
+    label: t('action.queryVideo.label', 'Query Video Task'),
+    category: t('category', 'LibTV'),
+    icon: 'Search',
+    description: t('action.queryVideo.description', 'Read a video node by workflow execution ID or node key. No generation or upload.'),
+    properties: [
+      { key: 'queryTask', label: t('field.queryTask.label', 'Original execution ID or video node key'), type: 'text', dataType: 'string', required: true },
+      ...scopeProperties(t),
+    ],
+    outputs: videoOutputs,
+    run: async (ctx, args) => {
+      const unavailable = (message, task = { status: 'unknown' }) => ({ ...fail(message), task, urls: [], poster: '' })
+      const id = String(args.queryTask || '').trim()
+      const execution = /^(?:工作流生成视频-)?([a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12})$/i.exec(id)
+      if (!execution && !/^v-[\w-]+$/.test(id)) return unavailable('请传入原工作流执行 ID 或 v- 开头的视频节点 ID')
+      const env = prepareEnv(args, ctx.config)
+      if (env.error) return unavailable(env.error)
+      const projectUuid = String(args.projectUuid || '').trim() || readBoundProjectUuid(env.workDir)
+      if (!projectUuid) return unavailable('请指定原画布 UUID，或绑定原画布后查询')
+      if (!/^[a-z0-9][a-z0-9_-]*$/i.test(projectUuid)) return unavailable('画布 UUID 无效')
+      const node = execution ? '工作流生成视频-' + execution[1].toLowerCase() : id
+      const task = { projectUuid, ...(execution ? { nodeName: node } : { nodeKey: node }), status: 'unknown' }
+      // 只读。不可带 --run，也不能走自动建画布或同名重建逻辑。
+      const res = await runLibtv(env.cliPath, ['node', node, '-p', projectUuid], { cwd: env.workDir })
+      if (res.code !== 0) return unavailable(extractErrorMessage(res), task)
+      const parsed = parseCliJson(res.stdout)
+      if (parsed?.count === 0) return unavailable('画布中未找到该视频节点，请核对原画布和执行 ID', { ...task, status: 'not_found' })
+      const data = parsed?.data
+      if (!data || parsed.nodeType !== 'video' || (execution ? parsed.name !== node : parsed.nodeKey !== node)) {
+        return unavailable('无法唯一确认视频节点', task)
+      }
+      const info = data.taskInfo || {}
+      const urls = extractUrls({ data }).filter(url => /^https?:\/\//i.test(url))
+      const status = info.loading ? 'running' : info.error ? 'failed' : urls.length ? 'completed'
+        : info.progressPercent === 100 || info.status === 2 ? 'missing_result' : 'unknown'
+      const message = { running: '仍在生成', failed: '远端任务失败', completed: '视频已生成',
+        missing_result: '任务已结束，但画布没有视频地址，请先核对 LibTV 记录', unknown: '暂时无法确认生成状态' }[status]
+      return ok(message, {}, {
+        task: { projectUuid, nodeKey: parsed.nodeKey, nodeName: parsed.name, taskId: info.taskId,
+          status, rawStatus: info.status, progressPercent: info.progressPercent, loading: info.loading },
+        urls: status === 'completed' ? urls : [], poster: data.poster || '',
+      })
+    },
+  },
+
   // --------------------------------------------------------- generate video
   {
     name: 'libtv_generate_video',
@@ -1619,11 +1673,7 @@ module.exports = (t) => [
       },
       ...scopeProperties(t),
     ],
-    outputs: [
-      ...commonOutputs,
-      { key: 'urls', type: 'string[]', dataType: 'string[]' },
-      { key: 'poster', type: 'string', dataType: 'string' },
-    ],
+    outputs: videoOutputs,
     run: async (ctx, args) => {
       const env = prepareEnv(args, ctx.config)
       if (env.error) return fail(env.error)
@@ -1806,7 +1856,7 @@ module.exports = (t) => [
         const refNames = await uploadReferenceAssets(env, project.uuid, nodeName, imageSources, 'image')
         refs = [...refNames, ...videoRefNames, ...audioRefNames, ...toStringArray(args.refNodes)]
       } catch (err) {
-        return fail(err.message)
+        return { ...fail(err.message), task: { projectUuid: project.uuid, nodeName, status: 'not_submitted' } }
       }
       for (const ref of refs) cliArgs.push('--left', ref)
 
@@ -1821,9 +1871,11 @@ module.exports = (t) => [
         cwd: env.workDir,
         timeout: DEFAULT_RUN_TIMEOUT * 2,
       }, ctx.logger)
-      if (res.code !== 0) return fail(extractErrorMessage(res))
-
       const parsed = parseCliJson(res.stdout)
+      const taskId = parsed?.data?.taskInfo?.taskId || parsed?.taskId || /\[run\]\s+task=([\w-]+)/.exec(res.stderr || '')?.[1]
+      const task = { projectUuid: project.uuid, nodeName, nodeKey: parsed?.nodeKey, taskId, status: 'unknown' }
+      if (res.code !== 0) return { ...fail(extractErrorMessage(res)), task }
+
       let urls = extractUrls(parsed)
       let poster = ''
       const pickPoster = (d) =>
@@ -1840,7 +1892,7 @@ module.exports = (t) => [
       return ok(
         t('message.videoGenerated', 'Video generated: {name}').replace('{name}', nodeName),
         parsed,
-        { urls, poster },
+        { urls, poster, task: { ...task, status: urls.length ? 'completed' : 'unknown' } },
       )
     },
   },
