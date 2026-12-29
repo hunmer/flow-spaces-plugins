@@ -11,6 +11,59 @@ function load(name, imports = {}) {
   return module.exports
 }
 
+test('换号后仅解绑插件目录，下一次视频生成自动创建并复用新画布', async () => {
+  const config = { cliPath: 'mock-cli', workDir: 'configured' }
+  let uuid = 'old'
+  const calls = []
+  const shared = load('shared', {
+    fs: {
+      mkdirSync() {}, existsSync: () => !!uuid,
+      readFileSync: () => JSON.stringify({ projectUuid: uuid }),
+    },
+    child_process: { execFile(cli, args, options, done) {
+      calls.push([cli, options.cwd, ...args])
+      if (args[1] === 'unuse') uuid = ''
+      if (args[1] === 'use') uuid = args[2]
+      done(null, JSON.stringify(args[1] === 'create' ? { uuid: 'new' } : { unbound: true }), '')
+    } },
+  })
+  const actions = load('actions', { './shared': {
+    ...shared, cliExists: () => true,
+    resolveModelName: async () => ({ modelName: 'mock', modelKey: 'mock' }),
+    fetchVideoParamSchema: async () => null,
+    runNodeWithReuse: async (_, args) => {
+      calls.push(['generate', args[args.indexOf('-p') + 1]])
+      return { code: 0, stdout: '{"url":"mock.mp4"}' }
+    },
+  } })((_, fallback) => fallback)
+  const ctx = { config, logger: { info() {} } }
+  const video = actions.find(a => a.name === 'libtv_generate_video')
+  const unbind = actions.find(a => a.name === 'libtv_project_unuse')
+  const input = { nodeName: 'clip', prompt: 'test', model: 'mock' }
+  await video.run(ctx, input)
+  assert.equal((await unbind.run(ctx, { workDir: 'other', cliPath: 'other' })).success, true)
+  assert.equal(uuid, '')
+  await video.run(ctx, input)
+  await video.run(ctx, input)
+  assert.deepEqual(calls, [
+    ['generate', 'old'],
+    ['mock-cli', 'configured', 'project', 'unuse'],
+    ['mock-cli', 'configured', 'project', 'create', 'clip'],
+    ['mock-cli', 'configured', 'project', 'use', 'new'],
+    ['generate', 'new'], ['generate', 'new'],
+  ])
+})
+
+test('解绑命令失败时返回 CLI 错误，不发起生成', async () => {
+  const actions = load('actions', { './shared': {
+    ...load('shared'), cliExists: () => true, resolveWorkDir: () => '.',
+    runLibtv: async () => ({ code: 1, stderr: 'cannot unbind' }),
+  } })((_, fallback) => fallback)
+  const result = await actions.find(a => a.name === 'libtv_project_unuse').run({ config: {} }, {})
+  assert.equal(result.success, false)
+  assert.equal(result.message, 'cannot unbind')
+})
+
 async function generate(modeType, count, modes, duration = 6, extra = {}, schema = {}) {
   const shared = load('shared', { child_process: {
     execFile(_, args, options, done) {

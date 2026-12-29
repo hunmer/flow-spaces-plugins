@@ -6,7 +6,7 @@
 
 1. 已安装 libtv CLI（默认路径 `~/.libtv/libtv`，可用 `cliPath` 配置覆盖）
 2. 已登录：终端执行 `libtv login web`
-3. 已把工作目录绑定到某张画布（`libtv_project_use`），或每次调用时通过 `projectUuid` 显式指定画布
+3. 生成时优先使用显式指定的 `projectUuid`，其次使用工作目录绑定的画布，无绑定时自动创建并绑定。切换账号后可用 `libtv_project_unuse` 清除插件配置目录的本地绑定。共用此目录的项目都会受影响，云端画布与素材保留。
 
 ## 视频音色参考
 
@@ -36,6 +36,7 @@ LibTV 生成按积分计费。本插件的默认参数始终选择**最低积分
 | `libtv_status` | CLI 版本、登录态、画布绑定 | 免费 |
 | `libtv_project_list` | 列出账号下画布 | 免费 |
 | `libtv_project_use` | 绑定工作目录到画布 UUID | 免费 |
+| `libtv_project_unuse` | 执行 `libtv project unuse`，解除插件工作目录的画布、工作区及分组绑定 | 免费 |
 | `libtv_model_search` | 按节点类型检索模型 | 免费 |
 | `libtv_node_list` | 列出画布节点 | 免费 |
 | `libtv_upload` | 上传本地文件为资源节点 | 免费 |
@@ -53,7 +54,7 @@ LibTV 生成按积分计费。本插件的默认参数始终选择**最低积分
 | `cliPath` | libtv 可执行文件路径 | `~/.libtv/libtv` |
 | `workDir` | 保存 `.libtv/project.json` 绑定的工作目录 | `~/.flow-spaces-libtv` |
 
-每个动作还支持临时入参 `workDir` / `projectUuid` 覆盖（`projectUuid` 通过 `-p` 直接生效，无需目录绑定）。
+除解除绑定外，画布相关动作支持临时入参 `workDir` / `projectUuid` 覆盖（`projectUuid` 通过 `-p` 直接生效，无需目录绑定）。
 
 ## 典型工作流
 
