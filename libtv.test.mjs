@@ -42,6 +42,64 @@ async function generate(modeType, count, modes, duration = 6, extra = {}, schema
   return { result, calls }
 }
 
+async function generateAudio(modelKey, audioPurpose, api, url = 'mock.wav') {
+  let cli
+  const actions = load('actions', { './shared': {
+    ...load('shared'), cliExists: () => true, resolveWorkDir: () => '.',
+    resolveModelName: async () => ({ modelName: modelKey, modelKey }),
+    fetchModelInfo: async () => ({ scene: modelKey === 'seed-audio-1.5' ? 'Text-to-Speech' : null }),
+    ensureProjectUuid: async () => ({ uuid: 'mock' }),
+    runNodeWithReuse: async (_, args) => { cli = args; return { code: 0, stdout: JSON.stringify({ url }) } },
+  } })((_, fallback) => fallback)
+  const action = actions.find(a => a.name === 'libtv_generate_audio')
+  const result = await action.run({ api, logger: { info() {} } }, {
+    nodeName: 'test', model: modelKey, prompt: '试音', audioPurpose, instrumental: 1,
+  })
+  return { result, cli }
+}
+
+test('Seed Audio 语音场景不继承 Music，非语音任务保留原设置', async () => {
+  for (const model of ['seed-audio-1.0', 'seed-audio-1.5']) {
+    const { cli, result } = await generateAudio(model, 'speech')
+    assert.equal(result.success, true)
+    assert.ok(cli.includes('scene=Text-to-Speech'))
+    assert.ok(!cli.includes('instrumental=1'))
+    assert.deepEqual(result.urls, ['mock.wav'])
+  }
+  const { cli } = await generateAudio('seed-audio-1.0')
+  assert.ok(!cli.includes('scene=Text-to-Speech') && cli.includes('instrumental=1'))
+  assert.equal((await generateAudio('seed-audio-1.5', 'voiceSample')).cli, undefined)
+})
+
+test('角色音色只返回两秒单声道 WAV，原始短音补静音、长音截取，不调用真实生成', async t => {
+  const { spawnSync } = await import('node:child_process')
+  const { createServer } = await import('node:http')
+  if (spawnSync('ffmpeg', ['-version'], { windowsHide: true }).status !== 0) return t.skip('需要 FFmpeg')
+  const server = createServer((req, res) => {
+    const length = req.url === '/short' ? 24000 : 156000
+    const wav = Buffer.alloc(44 + length * 2)
+    wav.write('RIFF'); wav.writeUInt32LE(wav.length - 8, 4); wav.write('WAVEfmt ', 8)
+    wav.writeUInt32LE(16, 16); wav.writeUInt16LE(1, 20); wav.writeUInt16LE(1, 22)
+    wav.writeUInt32LE(24000, 24); wav.writeUInt32LE(48000, 28); wav.writeUInt16LE(2, 32); wav.writeUInt16LE(16, 34)
+    wav.write('data', 36); wav.writeUInt32LE(length * 2, 40)
+    for (let i = 0; i < length; i++) wav.writeInt16LE(6000 * Math.sin(i / 10), 44 + 2 * i)
+    res.end(wav)
+  })
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
+  t.after(() => server.close())
+  for (const take of ['short', 'long']) {
+    let sample
+    const api = { savePublicFile(wav, ext) { assert.equal(ext, 'wav'); sample = wav; return { httpPath: '/static/uploads/sample.wav' } } }
+    const { cli, result } = await generateAudio('seed-audio-1.5', 'voiceSample', api, 'http://127.0.0.1:' + server.address().port + '/' + take)
+    assert.equal(result.success, true, result.message)
+    assert.ok(cli.includes('scene=Text-to-Speech'))
+    assert.deepEqual(result.urls, ['/static/uploads/sample.wav'])
+    assert.equal(sample.readUInt16LE(22), 1)
+    assert.equal(sample.readUInt32LE(sample.indexOf('data') + 4) / sample.readUInt32LE(28), 2)
+    assert.equal(sample.subarray(-4800).every(byte => byte === 0), take === 'short')
+  }
+})
+
 const voiceSchema = {
   enableSound: { originalField: 'enableSound' },
   modeType: { items: { mixed2video: [1, 20] }, mixed2videoConfig: { audioMax: 5, allowAudioOnly: true } },

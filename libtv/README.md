@@ -42,7 +42,7 @@ LibTV 生成按积分计费。本插件的默认参数始终选择**最低积分
 | `libtv_generate_image` | 建图片节点并生成（支持图生图 `refNodes`） | 消耗 |
 | `libtv_generate_text` | 建文本节点并生成（支持视觉参考 `refNodes`） | 消耗 |
 | `libtv_generate_video` | 建视频节点并生成（文生/图生/首尾帧等 `modeType` + `refNodes`） | 消耗 |
-| `libtv_generate_audio` | 建音频节点并生成（TTS / 音乐，支持 `voiceCard`、`speed`、`instrumental`） | 消耗 |
+| `libtv_generate_audio` | 建音频节点并生成。Seed Audio 指定 `audioPurpose=speech` 使用语音场景，`voiceSample` 额外用 FFmpeg 去除前导静音并截取或补齐 2 秒，返回宿主保存的 WAV 地址。留空沿用模型默认设置。 | 消耗 |
 | `libtv_generate_script` | 建脚本节点并生成分镜表（结构化镜头行，供后续分镜图/视频） | 消耗 |
 | `libtv_script_storyboard` | 为已生成分镜行的脚本节点建分镜图组并逐张生成配图 | 消耗 |
 

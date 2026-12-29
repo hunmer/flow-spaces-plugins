@@ -70,6 +70,8 @@
     "field.ratio.video.tooltip": "可选，如 16:9 / 9:16 / 1:1 / adaptive；留空用模型默认。",
     "field.modeType.label": "生成模式",
     "field.modeType.tooltip": "文生视频可留空；图生/视频参考等模式配合参考节点使用。",
+    "field.audioPurpose.label": "音频用途",
+    "field.audioPurpose.tooltip": "speech 生成完整语音，voiceSample 保存两秒角色音色样本，留空按模型默认设置。",
     "field.voiceCard.label": "音色",
     "field.voiceCard.tooltip": "TTS 模型可选音色（voiceCard id）；留空用模型默认音色。",
     "field.speed.label": "语速",

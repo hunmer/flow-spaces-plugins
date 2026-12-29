@@ -5,7 +5,7 @@
 const { execFile } = require('node:child_process')
 const { randomUUID } = require('node:crypto')
 const { createWriteStream } = require('node:fs')
-const { mkdtemp, rm } = require('node:fs/promises')
+const { mkdtemp, readFile, rm } = require('node:fs/promises')
 const http = require('node:http')
 const https = require('node:https')
 const { tmpdir } = require('node:os')
@@ -161,6 +161,29 @@ async function openReference(source, signal) {
 }
 
 const execFileAsync = promisify(execFile)
+
+// 只处理明确请求的角色样本。去掉开头静音后截取两秒，不改变语速和音高。
+async function saveVoiceSample(ctx, source) {
+  if (!/^https?:\/\//i.test(source)) throw Error('未返回可读取的试音地址')
+  const directory = await mkdtemp(join(tmpdir(), 'libtv-voice-'))
+  try {
+    const signal = AbortSignal.timeout(60_000)
+    const { response } = await openReference(source, signal)
+    const file = join(directory, 'speech')
+    await pipeline(response, createWriteStream(file), { signal })
+    const output = join(directory, 'sample.wav')
+    await execFileAsync('ffmpeg', [
+      '-nostdin', '-v', 'error', '-protocol_whitelist', 'file,pipe', '-i', file, '-vn', '-ac', '1', '-ar', '24000',
+      '-af', 'silenceremove=start_periods=1:start_duration=0.02:start_threshold=-55dB:start_silence=0.03,apad=whole_dur=2,atrim=duration=2,afade=t=out:st=1.98:d=0.02',
+      '-c:a', 'pcm_s16le', output,
+    ], { timeout: 20_000, windowsHide: true })
+    const wav = await readFile(output)
+    if (wav.length < 96000 || !wav.subarray(-96000).some(byte => byte !== 0)) throw Error('未检测到有效试音')
+    return ctx.api.savePublicFile(wav, 'wav').httpPath
+  } finally {
+    await rm(directory, { recursive: true, force: true })
+  }
+}
 
 async function probeMediaDuration(filePath, workDir) {
   try {
@@ -1796,6 +1819,14 @@ module.exports = (t) => [
         ),
       },
       {
+        key: 'audioPurpose',
+        label: t('field.audioPurpose.label', 'Audio purpose'),
+        type: 'text',
+        dataType: 'string',
+        toolRequired: false,
+        tooltip: t('field.audioPurpose.tooltip', 'speech: spoken text, voiceSample: two-second voice reference. Leave empty for model defaults.'),
+      },
+      {
         key: 'voiceCard',
         label: t('field.voiceCard.label', 'Voice'),
         type: 'text',
@@ -1920,14 +1951,23 @@ module.exports = (t) => [
 
       // audio 节点换模型时 catalog 场景可能与节点默认(无)不一致，必须显式指定
       const info = await fetchModelInfo(env.cliPath, env.workDir, modelKey)
-      if (info.scene) cliArgs.push('-s', `scene=${info.scene}`)
+      const sample = args.audioPurpose === 'voiceSample'
+      const speech = sample || args.audioPurpose === 'speech'
+      // Seed Audio 1.0 的 schema 缺少默认 scene，CLI 会落入 Music。
+      const scene = speech && modelKey.startsWith('seed-audio-') ? 'Text-to-Speech' : info.scene
+      if (scene) cliArgs.push('-s', `scene=${scene}`)
+      if (sample) {
+        if (!ctx.api?.savePublicFile) return fail('当前宿主不支持保存角色音色样本')
+        try { await execFileAsync('ffmpeg', ['-version'], { timeout: 5000, windowsHide: true }) }
+        catch { return fail('生成角色音色样本需要可用的 FFmpeg') }
+      }
 
       // 字段均随模型 schema 而变，只在用户显式传入时透传
       const voiceCard = String(args.voiceCard || '').trim()
       if (voiceCard) cliArgs.push('-s', `voiceCard=${voiceCard}`)
       if (args.speed != null && args.speed !== '') cliArgs.push('-s', `speed=${Number(args.speed)}`)
       if (args.vol != null && args.vol !== '') cliArgs.push('-s', `vol=${Number(args.vol)}`)
-      if (args.instrumental === 1 || args.instrumental === '1' || args.instrumental === 0 || args.instrumental === '0') {
+      if (!speech && (args.instrumental === 1 || args.instrumental === '1' || args.instrumental === 0 || args.instrumental === '0')) {
         cliArgs.push('-s', `instrumental=${args.instrumental}`)
       }
       const count = Number(args.count) > 0 ? Math.floor(Number(args.count)) : 1
@@ -1961,6 +2001,10 @@ module.exports = (t) => [
       if (urls.length === 0) {
         const data = await fetchNodeData(env.cliPath, env.workDir, nodeName, project.uuid)
         if (data) urls = extractUrls({ data })
+      }
+      if (sample) {
+        try { urls = [await saveVoiceSample(ctx, urls[0])] }
+        catch (err) { return fail('处理角色音色样本失败：' + err.message) }
       }
       return ok(
         t('message.audioGenerated', 'Audio generated: {name}').replace('{name}', nodeName),
