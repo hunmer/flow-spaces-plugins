@@ -5,7 +5,7 @@
 const { execFile } = require('node:child_process')
 const { randomUUID } = require('node:crypto')
 const { createWriteStream } = require('node:fs')
-const { mkdtemp, readFile, rm } = require('node:fs/promises')
+const { mkdtemp, readFile, rm, stat } = require('node:fs/promises')
 const http = require('node:http')
 const https = require('node:https')
 const { tmpdir } = require('node:os')
@@ -104,7 +104,10 @@ function prepareEnv(args, config = {}) {
       error: `libtv CLI not found or not executable: ${cliPath}`,
     }
   }
-  return { cliPath, workDir: resolveWorkDir(args.workDir || config.workDir) }
+  const threshold = Number(config.imageCompressionThresholdKB)
+  const compress = config.compressImages === true || config.compressImages === 'true'
+  const imageThresholdBytes = compress ? (Number.isFinite(threshold) && threshold > 0 ? threshold : 500) * 1024 : 0
+  return { cliPath, workDir: resolveWorkDir(args.workDir || config.workDir), imageThresholdBytes }
 }
 
 /** 统一成功返回：CLI stdout JSON 透传到 data */
@@ -117,12 +120,35 @@ function fail(message) {
   return { success: false, message, data: {} }
 }
 
-function uploadLocalAsset(env, projectUuid, nodeName, filePath, type) {
-  return runLibtv(
+const imageExtension = /^\.(?:avif|bmp|gif|jpe?g|png|svg|tiff?|webp)$/i
+
+async function uploadLocalAsset(env, projectUuid, nodeName, filePath, type) {
+  const upload = path => runLibtv(
     env.cliPath,
-    ['upload', nodeName, '-f', filePath, ...(type ? ['-t', type] : []), ...buildProjectArgs(projectUuid)],
+    ['upload', nodeName, '-f', path, ...(type ? ['-t', type] : []), ...buildProjectArgs(projectUuid)],
     { cwd: env.workDir, timeout: DEFAULT_RUN_TIMEOUT },
   )
+  const isImage = type ? type === 'image' : imageExtension.test(extname(filePath))
+  if (!env.imageThresholdBytes || !isImage) return upload(filePath)
+
+  const input = resolve(env.workDir, filePath)
+  let directory
+  try {
+    if ((await stat(input)).size <= env.imageThresholdBytes) return upload(filePath)
+    directory = await mkdtemp(join(tmpdir(), 'libtv-webp-'))
+    const output = join(directory, 'image.webp')
+    await execFileAsync('ffmpeg', [
+      '-nostdin', '-v', 'error', '-protocol_whitelist', 'file,pipe', '-i', input,
+      '-an', '-c:v', 'libwebp_anim', '-pix_fmt', 'bgra', '-quality', '85', output,
+    ], { timeout: 60_000, windowsHide: true })
+    // 等 CLI 读完文件再清理。
+    return await upload(output)
+  } catch (err) {
+    const detail = String(err.stderr || err.message).trim().split(/\r?\n/).pop()
+    return { code: 1, stderr: '图片压缩失败，请检查原图和 FFmpeg 的 WebP 支持。' + detail }
+  } finally {
+    if (directory) await rm(directory, { recursive: true, force: true })
+  }
 }
 
 function referenceExtension(url, contentType, type) {
@@ -137,7 +163,7 @@ function referenceExtension(url, contentType, type) {
   const extension = extname(new URL(url).pathname).toLowerCase()
   if (mimeExtensions[mime]) return mimeExtensions[mime]
   if (type === 'audio') return /^\.(?:mp3|wav|m4a|ogg|aac|flac|opus|webm)$/.test(extension) ? extension : '.mp3'
-  const supported = type === 'image' ? /^\.(?:avif|bmp|gif|jpe?g|png|svg|tiff?|webp)$/ : /^\.(?:avi|m4v|mkv|mov|mp4|mpeg|mpg|webm)$/
+  const supported = type === 'image' ? imageExtension : /^\.(?:avi|m4v|mkv|mov|mp4|mpeg|mpg|webm)$/
   return supported.test(extension) ? extension : type === 'image' ? '.png' : '.mp4'
 }
 

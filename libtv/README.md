@@ -53,6 +53,10 @@ LibTV 生成按积分计费。本插件的默认参数始终选择**最低积分
 | --- | --- | --- |
 | `cliPath` | libtv 可执行文件路径 | `~/.libtv/libtv` |
 | `workDir` | 保存 `.libtv/project.json` 绑定的工作目录 | `~/.flow-spaces-libtv` |
+| `compressImages` | 上传前压缩图片，需要支持 WebP 编码的 FFmpeg | 关闭 |
+| `imageCompressionThresholdKB` | 原图超过此大小时触发压缩，1 KB = 1024 字节 | 500 |
+
+开启后，手动上传的图片、图生图和视频生成的参考图超过阈值时，插件会生成临时 WebP（质量 85），保留原始尺寸和透明通道。上传后清理临时文件，原图不变。阈值只决定是否压缩，压缩后的文件仍可能超过阈值。
 
 除解除绑定外，画布相关动作支持临时入参 `workDir` / `projectUuid` 覆盖（`projectUuid` 通过 `-p` 直接生效，无需目录绑定）。
 

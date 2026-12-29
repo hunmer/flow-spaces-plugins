@@ -1,5 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { join } from 'node:path'
+import { tmpdir } from 'node:os'
 import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 
@@ -223,4 +225,84 @@ test('可灵 4.5 优先采用模型声明的 3–45 秒范围，越界时不上�
       assert.ok(calls.at(-1).includes('duration=' + duration))
     }
   }
+})
+
+function imageActions(workDir, upload) {
+  return load('actions', { './shared': {
+    ...load('shared'), cliExists: () => true, resolveWorkDir: () => workDir,
+    resolveModelName: async () => ({ modelName: 'mock', modelKey: 'mock' }),
+    fetchVideoParamSchema: async () => null,
+    fetchParamSchema: async () => null, resolveQualitySetting: async () => null,
+    ensureProjectUuid: async () => ({ uuid: 'mock' }),
+    runLibtv: async (_, args) => upload(args[3], args[5]),
+    runNodeWithReuse: async () => ({ code: 0, stdout: '{"url":"mock.mp4"}' }),
+  } })((_, fallback) => fallback)
+}
+
+test('图片压缩默认关闭，等于阈值、非图片和关闭时原样上传', async t => {
+  const { mkdtempSync, rmSync, writeFileSync } = await import('node:fs')
+  const dir = mkdtempSync(join(tmpdir(), 'libtv-test-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const uploads = []
+  const action = imageActions(dir, path => { uploads.push(path); return { code: 0 } }).find(a => a.name === 'libtv_upload')
+  const upload = (config, filePath) => action.run({ config, logger: { info() {} } }, { nodeName: 'test', filePath })
+  const defaults = JSON.parse(readFileSync(new URL('./libtv/info.json', import.meta.url))).config
+  assert.equal(defaults.find(f => f.key === 'compressImages').value, false)
+  assert.equal(Number(defaults.find(f => f.key === 'imageCompressionThresholdKB').value), 500)
+  writeFileSync(join(dir, 'ref.PNG'), Buffer.alloc(500 * 1024))
+  const enabled = { compressImages: 'true' }
+  await upload(enabled, 'ref.PNG')
+  await upload({ ...enabled, imageCompressionThresholdKB: '1' }, 'clip.mp4')
+  await upload({ compressImages: 'false', imageCompressionThresholdKB: '1' }, 'ref.PNG')
+  await upload({ imageCompressionThresholdKB: '1' }, 'ref.PNG')
+  assert.deepEqual(uploads, ['ref.PNG', 'clip.mp4', 'ref.PNG', 'ref.PNG'])
+})
+
+test('手动上传、图生图和视频参考图超限转 WebP，保留每个像素的透明度，上传失败也清理副本', async t => {
+  const { execFileSync, spawnSync } = await import('node:child_process')
+  const { createServer } = await import('node:http')
+  const { mkdtempSync, rmSync, writeFileSync, existsSync } = await import('node:fs')
+  if (spawnSync('ffmpeg', ['-version'], { windowsHide: true }).status !== 0) return t.skip('需要 FFmpeg')
+  const dir = mkdtempSync(join(tmpdir(), 'libtv-test-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const pixels = Buffer.from(Array.from({ length: 256 }, (_, a) => [150, 40, 20, a]).flat())
+  const png = execFileSync('ffmpeg', ['-v', 'error', '-f', 'rawvideo', '-pix_fmt', 'rgba', '-s', '16x16',
+    '-i', 'pipe:0', '-c:v', 'png', '-f', 'image2pipe', 'pipe:1'], { input: pixels, windowsHide: true })
+  const source = Buffer.concat([png, Buffer.alloc(1025 - png.length)])
+  writeFileSync(join(dir, 'ref.png'), source)
+  const server = createServer((_, res) => { res.setHeader('Content-Type', 'image/png'); res.end(source) })
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
+  t.after(() => server.close())
+  const uploads = []
+  const actions = imageActions(dir, (path, type) => {
+    uploads.push({ path, type, bytes: readFileSync(path) })
+    return type ? { code: 0 } : { code: 1, stderr: 'mock upload error' }
+  })
+  const config = { compressImages: 'true', imageCompressionThresholdKB: '1' }
+  const ctx = { config, logger: { info() {} } }
+  const manual = await actions.find(a => a.name === 'libtv_upload').run(ctx, { nodeName: 'test', filePath: 'ref.png' })
+  assert.equal(manual.message, 'mock upload error')
+  const video = await actions.find(a => a.name === 'libtv_generate_video').run(ctx, {
+    nodeName: 'test', prompt: 'test', model: 'mock', imageUrls: ['http://127.0.0.1:' + server.address().port + '/ref'],
+  })
+  assert.equal(video.success, true, video.message)
+  const edit = await actions.find(a => a.name === 'libtv_edit_image').run(ctx, {
+    nodeName: 'test', prompt: 'test', model: 'mock', imageUrls: ['ref.png'],
+  })
+  assert.equal(edit.success, true, edit.message)
+  writeFileSync(join(dir, 'bad.png'), Buffer.alloc(500 * 1024 + 1))
+  const invalid = await actions.find(a => a.name === 'libtv_upload').run(
+    { ...ctx, config: { compressImages: true } }, { nodeName: 'test', filePath: 'bad.png' })
+  assert.match(invalid.message, /图片压缩失败/)
+  assert.deepEqual(uploads.map(u => u.type), [undefined, 'image', 'image'])
+  for (const { path, bytes } of uploads) {
+    assert.match(path, /\.webp$/)
+    assert.equal(bytes.toString('ascii', 8, 12), 'WEBP')
+    assert.ok(bytes.length < source.length)
+    assert.equal(existsSync(path), false)
+    const decoded = execFileSync('ffmpeg', ['-v', 'error', '-i', 'pipe:0', '-pix_fmt', 'rgba', '-f', 'rawvideo', 'pipe:1'],
+      { input: bytes, windowsHide: true })
+    assert.deepEqual(decoded.filter((_, i) => i % 4 === 3), pixels.filter((_, i) => i % 4 === 3))
+  }
+  assert.deepEqual(readFileSync(join(dir, 'ref.png')), source)
 })
