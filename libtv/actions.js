@@ -6,7 +6,7 @@ const references = require('./references')
 const { execFile } = require('node:child_process')
 const { randomUUID } = require('node:crypto')
 const { createWriteStream } = require('node:fs')
-const { mkdtemp, readFile, rm, stat } = require('node:fs/promises')
+const { mkdtemp, rm, stat } = require('node:fs/promises')
 const http = require('node:http')
 const https = require('node:https')
 const { tmpdir } = require('node:os')
@@ -107,7 +107,7 @@ function scopeProperties(t) {
 
 /** 统一的执行环境：CLI 路径校验 + 工作目录 */
 function prepareEnv(args, config = {}) {
-  const cliPath = resolveCliPath(args.cliPath || config.cliPath)
+  const cliPath = resolveCliPath(args.cliPath)
   if (!cliExists(cliPath)) {
     return {
       error: `libtv CLI not found or not executable: ${cliPath}`,
@@ -116,7 +116,7 @@ function prepareEnv(args, config = {}) {
   const threshold = Number(config.imageCompressionThresholdKB)
   const compress = config.compressImages === true || config.compressImages === 'true'
   const imageThresholdBytes = compress ? (Number.isFinite(threshold) && threshold > 0 ? threshold : 500) * 1024 : 0
-  return { cliPath, workDir: resolveWorkDir(args.workDir || config.workDir), imageThresholdBytes }
+  return { cliPath, workDir: resolveWorkDir(args.workDir), imageThresholdBytes }
 }
 
 /** 统一成功返回：CLI stdout JSON 透传到 data */
@@ -168,12 +168,9 @@ function referenceExtension(url, contentType, type) {
     'image/gif': '.gif', 'image/jpeg': '.jpg', 'image/png': '.png', 'image/svg+xml': '.svg',
     'image/webp': '.webp', 'image/avif': '.avif', 'video/mp4': '.mp4', 'video/quicktime': '.mov',
     'video/webm': '.webm', 'video/x-matroska': '.mkv', 'video/x-msvideo': '.avi',
-    'audio/mpeg': '.mp3', 'audio/wav': '.wav', 'audio/x-wav': '.wav', 'audio/mp4': '.m4a',
-    'audio/ogg': '.ogg', 'audio/aac': '.aac', 'audio/flac': '.flac', 'audio/webm': '.webm',
   }
   const extension = extname(new URL(url).pathname).toLowerCase()
   if (mimeExtensions[mime]) return mimeExtensions[mime]
-  if (type === 'audio') return /^\.(?:mp3|wav|m4a|ogg|aac|flac|opus|webm)$/.test(extension) ? extension : '.mp3'
   const supported = type === 'image' ? imageExtension : /^\.(?:avi|m4v|mkv|mov|mp4|mpeg|mpg|webm)$/
   return supported.test(extension) ? extension : type === 'image' ? '.png' : '.mp4'
 }
@@ -199,30 +196,7 @@ async function openReference(source, signal) {
 
 const execFileAsync = promisify(execFile)
 
-// 只处理明确请求的角色样本。去掉开头静音后截取两秒，不改变语速和音高。
-async function saveVoiceSample(ctx, source) {
-  if (!/^https?:\/\//i.test(source)) throw Error('未返回可读取的试音地址')
-  const directory = await mkdtemp(join(tmpdir(), 'libtv-voice-'))
-  try {
-    const signal = AbortSignal.timeout(60_000)
-    const { response } = await openReference(source, signal)
-    const file = join(directory, 'speech')
-    await pipeline(response, createWriteStream(file), { signal })
-    const output = join(directory, 'sample.wav')
-    await execFileAsync('ffmpeg', [
-      '-nostdin', '-v', 'error', '-protocol_whitelist', 'file,pipe', '-i', file, '-vn', '-ac', '1', '-ar', '24000',
-      '-af', 'silenceremove=start_periods=1:start_duration=0.02:start_threshold=-55dB:start_silence=0.03,apad=whole_dur=2,atrim=duration=2,afade=t=out:st=1.98:d=0.02',
-      '-c:a', 'pcm_s16le', output,
-    ], { timeout: 20_000, windowsHide: true })
-    const wav = await readFile(output)
-    if (wav.length < 96000 || !wav.subarray(-96000).some(byte => byte !== 0)) throw Error('未检测到有效试音')
-    return ctx.api.savePublicFile(wav, 'wav').httpPath
-  } finally {
-    await rm(directory, { recursive: true, force: true })
-  }
-}
-
-async function probeMediaDuration(filePath, workDir) {
+async function probeVideoDuration(filePath, workDir) {
   try {
     const { stdout } = await execFileAsync('ffprobe', [
       '-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0',
@@ -242,8 +216,7 @@ async function uploadReferenceAssets(env, projectUuid, nodeName, sources, type, 
   const query = node => queryNode(env.cliPath, env.workDir, node, projectUuid)
   const batchId = sources.length ? randomUUID().slice(0, 8) : ''
   for (const [index, source] of sources.entries()) {
-    const prefix = type === 'audio' ? 'aref' : type === 'image' ? 'ref' : 'vref'
-    const refName = `${nodeName}-${prefix}-${index + 1}-${batchId}`
+    const refName = `${nodeName}-${type === 'image' ? 'ref' : 'vref'}-${index + 1}-${batchId}`
     let directory
     let stage = 'LibTV upload'
     try {
@@ -365,7 +338,7 @@ module.exports = (t) => [
     ],
     outputs: commonOutputs,
     run: async (ctx, args) => {
-      const env = prepareEnv(args, ctx.config)
+      const env = prepareEnv(args)
       if (env.error) return fail(env.error)
 
       const versionRes = await runLibtv(env.cliPath, ['--version'], { cwd: env.workDir })
@@ -447,7 +420,7 @@ module.exports = (t) => [
     ],
     outputs: commonOutputs,
     run: async (ctx, args) => {
-      const env = prepareEnv(args, ctx.config)
+      const env = prepareEnv(args)
       if (env.error) return fail(env.error)
 
       const cliArgs = [
@@ -509,7 +482,7 @@ module.exports = (t) => [
     ],
     outputs: commonOutputs,
     run: async (ctx, args) => {
-      const env = prepareEnv(args, ctx.config)
+      const env = prepareEnv(args)
       if (env.error) return fail(env.error)
 
       const uuid = String(args.projectUuid || '').trim()
@@ -525,27 +498,6 @@ module.exports = (t) => [
           .replace('{name}', (parsed && parsed.name) || ''),
         { ...parsed, workDir: env.workDir },
       )
-    },
-  },
-
-  // 仅解除插件配置目录的本地绑定，不接受调用方指定其他路径。
-  {
-    name: 'libtv_project_unuse',
-    label: t('action.projectUnuse.label', 'Unbind Canvas'),
-    category: t('category', 'LibTV'),
-    icon: 'Unlink',
-    description: t(
-      'action.projectUnuse.description',
-      'Clear the configured work directory’s local canvas, workspace and group binding. Remote content is preserved. Free (no credits).',
-    ),
-    properties: [],
-    outputs: commonOutputs,
-    run: async (ctx) => {
-      const env = prepareEnv(ctx.config || {})
-      if (env.error) return fail(env.error)
-      const res = await runLibtv(env.cliPath, ['project', 'unuse'], { cwd: env.workDir })
-      if (res.code !== 0) return fail(extractErrorMessage(res))
-      return ok(t('message.projectUnbound', 'Canvas binding cleared.'), parseCliJson(res.stdout))
     },
   },
 
@@ -587,7 +539,7 @@ module.exports = (t) => [
     ],
     outputs: commonOutputs,
     run: async (ctx, args) => {
-      const env = prepareEnv(args, ctx.config)
+      const env = prepareEnv(args)
       if (env.error) return fail(env.error)
 
       const name = String(args.name || '').trim()
@@ -661,7 +613,7 @@ module.exports = (t) => [
     ],
     outputs: commonOutputs,
     run: async (ctx, args) => {
-      const env = prepareEnv(args, ctx.config)
+      const env = prepareEnv(args)
       if (env.error) return fail(env.error)
 
       const type = String(args.nodeType || '').trim()
@@ -707,7 +659,7 @@ module.exports = (t) => [
     ],
     outputs: commonOutputs,
     run: async (ctx, args) => {
-      const env = prepareEnv(args, ctx.config)
+      const env = prepareEnv(args)
       if (env.error) return fail(env.error)
 
       const res = await runLibtv(env.cliPath, ['node', 'list', ...buildProjectArgs(args.projectUuid)], {
@@ -946,7 +898,7 @@ module.exports = (t) => [
       { key: 'urls', type: 'string[]', dataType: 'string[]' },
     ],
     run: async (ctx, args) => {
-      const env = prepareEnv(args, ctx.config)
+      const env = prepareEnv(args)
       if (env.error) return fail(env.error)
 
       const nodeName = String(args.nodeName || '').trim()
@@ -1374,7 +1326,7 @@ module.exports = (t) => [
       { key: 'text', type: 'string', dataType: 'string' },
     ],
     run: async (ctx, args) => {
-      const env = prepareEnv(args, ctx.config)
+      const env = prepareEnv(args)
       if (env.error) return fail(env.error)
 
       const nodeName = String(args.nodeName || '').trim()
@@ -1641,14 +1593,6 @@ module.exports = (t) => [
         ),
       },
       {
-        key: 'audioUrls',
-        label: t('field.audioUrls.label', 'Reference audio URLs or paths'),
-        type: 'textarea',
-        dataType: 'string[]',
-        toolRequired: false,
-        tooltip: t('field.audioUrls.video.tooltip', 'Voice references for mixed2video, connected after images and videos.'),
-      },
-      {
         key: 'x',
         label: 'X',
         type: 'number',
@@ -1701,22 +1645,7 @@ module.exports = (t) => [
         return fail(String(err.message || err))
       }
 
-      const imageSources = toStringArray(args.imageUrls)
-      const videoSources = toStringArray(args.videoUrls)
-      const audioSources = toStringArray(args.audioUrls)
-      if (audioSources.length) {
-        const mixed = paramSchema?.mixed
-        if (!paramSchema?.modes?.mixed2video || !(mixed?.audioMax > 0)) {
-          return fail(`模型 ${modelName} 未声明全能参考音频支持，请切换模型或移除音色`)
-        }
-        if (args.modeType && args.modeType !== 'mixed2video') return fail('音色参考需要全能参考模式 mixed2video')
-        if (args.enableSound === 'off') return fail('使用音色参考请开启生成原声')
-        if (audioSources.length > mixed.audioMax) return fail(`模型 ${modelName} 最多支持 ${mixed.audioMax} 条参考音频`)
-        if (!imageSources.length && !videoSources.length && !toStringArray(args.refNodes).length && !mixed.allowAudioOnly) {
-          return fail('该模型需要同时提供图片或视频参考')
-        }
-      }
-      // 确认模型支持后再创建画布和参考节点。
+      // 画布 UUID 先于参考节点创建确定（imageUrls 需要先落参考图节点）
       const project = await ensureProjectUuid({
         cliPath: env.cliPath,
         workDir: env.workDir,
@@ -1725,6 +1654,9 @@ module.exports = (t) => [
         logger: ctx.logger,
       })
       if (project.error) return fail(project.error)
+
+      const imageSources = toStringArray(args.imageUrls)
+      const videoSources = toStringArray(args.videoUrls)
 
       const cliArgs = ['node']
       const x = args.x == null || args.x === '' ? null : Number(args.x)
@@ -1752,14 +1684,14 @@ module.exports = (t) => [
       const resolution = matchedResolution ?? (/^\d+$/.test(resolutionInput ?? '') ? resolutionKey(resolutionInput) : resolutionInput)
       const duration = args.duration == null || args.duration === '' ? null : Number(args.duration)
       const effDuration = duration != null ? duration : useDefaultModel ? 4 : null
-      const enableSound = audioSources.length ? 'on' : explicit(args.enableSound) ?? (useDefaultModel ? 'off' : null)
+      const enableSound = explicit(args.enableSound) ?? (useDefaultModel ? 'off' : null)
       // 按模型 schema 过滤：未声明的字段/模式不透传（服务端会拒绝未知顶层字段，如 H3 系列没有 enableSound）
       const schemaAllows = (field) => !paramSchema || !paramSchema.fields || paramSchema.fields.has(field)
       const pResolution = schemaAllows('resolution') ? resolution : null
       const pDuration = schemaAllows('duration') ? effDuration : null
       const pSound = schemaAllows('enableSound') ? enableSound : null
       // 未显式指定 modeType 时自动选择：有视频参考=视频编辑，≥2 张图=首尾帧，1 张图=单图参考
-      let modeType = audioSources.length ? 'mixed2video' : explicit(args.modeType)
+      let modeType = explicit(args.modeType)
       if (!modeType && videoSources.length >= 1) modeType = 'videoEdit2video'
       else if (!modeType && imageSources.length >= 2) modeType = 'frames2video'
       else if (!modeType && imageSources.length === 1) modeType = 'singleImage2video'
@@ -1831,30 +1763,15 @@ module.exports = (t) => [
       try {
         const durationLimit = paramSchema?.videoDuration
         const validateVideo = durationLimit?.action === 'block' ? async (filePath) => {
-          const seconds = await probeMediaDuration(filePath, env.workDir)
+          const seconds = await probeVideoDuration(filePath, env.workDir)
           if (seconds !== null && (seconds < durationLimit.min || seconds > durationLimit.max)) {
             const message = durationLimit.message || `Video reference duration must be between ${durationLimit.min} and ${durationLimit.max} seconds`
             throw new Error(`${message} (${seconds}s)`)
           }
         } : undefined
-        const { duration: single, totalDuration: total } = paramSchema?.audio || {}
-        let audioSeconds = 0
-        const validateAudio = async filePath => {
-          if (single?.action !== 'block' && total?.action !== 'block') return
-          const seconds = await probeMediaDuration(filePath, env.workDir)
-          if (seconds === null) return
-          audioSeconds += seconds
-          if (single?.action === 'block' && (seconds < single.min || seconds > single.max)) {
-            throw new Error((single.message || '参考音频时长超出模型范围') + ' (' + seconds + 's)')
-          }
-          if (total?.action === 'block' && audioSeconds > total.max + 1e-6) {
-            throw new Error(total.message || '参考音频总时长超过模型限制')
-          }
-        }
-        const audioRefNames = await uploadReferenceAssets(env, project.uuid, nodeName, audioSources, 'audio', validateAudio)
         const videoRefNames = await uploadReferenceAssets(env, project.uuid, nodeName, videoSources, 'video', validateVideo)
         const refNames = await uploadReferenceAssets(env, project.uuid, nodeName, imageSources, 'image')
-        refs = [...refNames, ...videoRefNames, ...audioRefNames, ...toStringArray(args.refNodes)]
+        refs = [...refNames, ...videoRefNames, ...toStringArray(args.refNodes)]
       } catch (err) {
         return { ...fail(err.message), task: { projectUuid: project.uuid, nodeName, status: 'not_submitted' } }
       }
@@ -1938,14 +1855,6 @@ module.exports = (t) => [
           'field.model.audio.tooltip',
           'modelKey or modelName. Default speech-2.8-turbo (TTS, cheap tier); mureka-8 for music.',
         ),
-      },
-      {
-        key: 'audioPurpose',
-        label: t('field.audioPurpose.label', 'Audio purpose'),
-        type: 'text',
-        dataType: 'string',
-        toolRequired: false,
-        tooltip: t('field.audioPurpose.tooltip', 'speech: spoken text, voiceSample: two-second voice reference. Leave empty for model defaults.'),
       },
       {
         key: 'voiceCard',
@@ -2040,7 +1949,7 @@ module.exports = (t) => [
       { key: 'urls', type: 'string[]', dataType: 'string[]' },
     ],
     run: async (ctx, args) => {
-      const env = prepareEnv(args, ctx.config)
+      const env = prepareEnv(args)
       if (env.error) return fail(env.error)
 
       const nodeName = String(args.nodeName || '').trim()
@@ -2072,23 +1981,14 @@ module.exports = (t) => [
 
       // audio 节点换模型时 catalog 场景可能与节点默认(无)不一致，必须显式指定
       const info = await fetchModelInfo(env.cliPath, env.workDir, modelKey)
-      const sample = args.audioPurpose === 'voiceSample'
-      const speech = sample || args.audioPurpose === 'speech'
-      // Seed Audio 1.0 的 schema 缺少默认 scene，CLI 会落入 Music。
-      const scene = speech && modelKey.startsWith('seed-audio-') ? 'Text-to-Speech' : info.scene
-      if (scene) cliArgs.push('-s', `scene=${scene}`)
-      if (sample) {
-        if (!ctx.api?.savePublicFile) return fail('当前宿主不支持保存角色音色样本')
-        try { await execFileAsync('ffmpeg', ['-version'], { timeout: 5000, windowsHide: true }) }
-        catch { return fail('生成角色音色样本需要可用的 FFmpeg') }
-      }
+      if (info.scene) cliArgs.push('-s', `scene=${info.scene}`)
 
       // 字段均随模型 schema 而变，只在用户显式传入时透传
       const voiceCard = String(args.voiceCard || '').trim()
       if (voiceCard) cliArgs.push('-s', `voiceCard=${voiceCard}`)
       if (args.speed != null && args.speed !== '') cliArgs.push('-s', `speed=${Number(args.speed)}`)
       if (args.vol != null && args.vol !== '') cliArgs.push('-s', `vol=${Number(args.vol)}`)
-      if (!speech && (args.instrumental === 1 || args.instrumental === '1' || args.instrumental === 0 || args.instrumental === '0')) {
+      if (args.instrumental === 1 || args.instrumental === '1' || args.instrumental === 0 || args.instrumental === '0') {
         cliArgs.push('-s', `instrumental=${args.instrumental}`)
       }
       const count = Number(args.count) > 0 ? Math.floor(Number(args.count)) : 1
@@ -2123,11 +2023,7 @@ module.exports = (t) => [
         const data = await fetchNodeData(env.cliPath, env.workDir, nodeName, project.uuid)
         if (data) urls = extractUrls({ data })
       }
-      if (sample) {
-        try { urls = [await saveVoiceSample(ctx, urls[0])] }
-        catch (err) { return fail('处理角色音色样本失败：' + err.message) }
-      }
-      if (!sample) await references.rememberGenerated(env, project.uuid, 'audio', nodeName, parsed, urls)
+      await references.rememberGenerated(env, project.uuid, 'audio', nodeName, parsed, urls)
       return ok(
         t('message.audioGenerated', 'Audio generated: {name}').replace('{name}', nodeName),
         parsed,
@@ -2228,7 +2124,7 @@ module.exports = (t) => [
       { key: 'rowsCount', type: 'number', dataType: 'number' },
     ],
     run: async (ctx, args) => {
-      const env = prepareEnv(args, ctx.config)
+      const env = prepareEnv(args)
       if (env.error) return fail(env.error)
 
       const nodeName = String(args.nodeName || '').trim()
@@ -2387,7 +2283,7 @@ module.exports = (t) => [
       { key: 'imagesTotal', type: 'number', dataType: 'number' },
     ],
     run: async (ctx, args) => {
-      const env = prepareEnv(args, ctx.config)
+      const env = prepareEnv(args)
       if (env.error) return fail(env.error)
 
       const nodeName = String(args.nodeName || '').trim()
