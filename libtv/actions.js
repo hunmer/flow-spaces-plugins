@@ -131,9 +131,12 @@ function referenceExtension(url, contentType, type) {
     'image/gif': '.gif', 'image/jpeg': '.jpg', 'image/png': '.png', 'image/svg+xml': '.svg',
     'image/webp': '.webp', 'image/avif': '.avif', 'video/mp4': '.mp4', 'video/quicktime': '.mov',
     'video/webm': '.webm', 'video/x-matroska': '.mkv', 'video/x-msvideo': '.avi',
+    'audio/mpeg': '.mp3', 'audio/wav': '.wav', 'audio/x-wav': '.wav', 'audio/mp4': '.m4a',
+    'audio/ogg': '.ogg', 'audio/aac': '.aac', 'audio/flac': '.flac', 'audio/webm': '.webm',
   }
   const extension = extname(new URL(url).pathname).toLowerCase()
   if (mimeExtensions[mime]) return mimeExtensions[mime]
+  if (type === 'audio') return /^\.(?:mp3|wav|m4a|ogg|aac|flac|opus|webm)$/.test(extension) ? extension : '.mp3'
   const supported = type === 'image' ? /^\.(?:avif|bmp|gif|jpe?g|png|svg|tiff?|webp)$/ : /^\.(?:avi|m4v|mkv|mov|mp4|mpeg|mpg|webm)$/
   return supported.test(extension) ? extension : type === 'image' ? '.png' : '.mp4'
 }
@@ -159,7 +162,7 @@ async function openReference(source, signal) {
 
 const execFileAsync = promisify(execFile)
 
-async function probeVideoDuration(filePath, workDir) {
+async function probeMediaDuration(filePath, workDir) {
   try {
     const { stdout } = await execFileAsync('ffprobe', [
       '-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0',
@@ -177,7 +180,8 @@ async function uploadReferenceAssets(env, projectUuid, nodeName, sources, type, 
   const refs = []
   const batchId = sources.length ? randomUUID().slice(0, 8) : ''
   for (const [index, source] of sources.entries()) {
-    const refName = `${nodeName}-${type === 'image' ? 'ref' : 'vref'}-${index + 1}-${batchId}`
+    const prefix = type === 'audio' ? 'aref' : type === 'image' ? 'ref' : 'vref'
+    const refName = `${nodeName}-${prefix}-${index + 1}-${batchId}`
     let directory
     let stage = 'LibTV upload'
     try {
@@ -1492,6 +1496,14 @@ module.exports = (t) => [
         ),
       },
       {
+        key: 'audioUrls',
+        label: t('field.audioUrls.label', 'Reference audio URLs or paths'),
+        type: 'textarea',
+        dataType: 'string[]',
+        toolRequired: false,
+        tooltip: t('field.audioUrls.video.tooltip', 'Voice references for mixed2video, connected after images and videos.'),
+      },
+      {
         key: 'x',
         label: 'X',
         type: 'number',
@@ -1548,7 +1560,22 @@ module.exports = (t) => [
         return fail(String(err.message || err))
       }
 
-      // 画布 UUID 先于参考节点创建确定（imageUrls 需要先落参考图节点）
+      const imageSources = toStringArray(args.imageUrls)
+      const videoSources = toStringArray(args.videoUrls)
+      const audioSources = toStringArray(args.audioUrls)
+      if (audioSources.length) {
+        const mixed = paramSchema?.mixed
+        if (!paramSchema?.modes?.mixed2video || !(mixed?.audioMax > 0)) {
+          return fail(`模型 ${modelName} 未声明全能参考音频支持，请切换模型或移除音色`)
+        }
+        if (args.modeType && args.modeType !== 'mixed2video') return fail('音色参考需要全能参考模式 mixed2video')
+        if (args.enableSound === 'off') return fail('使用音色参考请开启生成原声')
+        if (audioSources.length > mixed.audioMax) return fail(`模型 ${modelName} 最多支持 ${mixed.audioMax} 条参考音频`)
+        if (!imageSources.length && !videoSources.length && !toStringArray(args.refNodes).length && !mixed.allowAudioOnly) {
+          return fail('该模型需要同时提供图片或视频参考')
+        }
+      }
+      // 确认模型支持后再创建画布和参考节点。
       const project = await ensureProjectUuid({
         cliPath: env.cliPath,
         workDir: env.workDir,
@@ -1557,9 +1584,6 @@ module.exports = (t) => [
         logger: ctx.logger,
       })
       if (project.error) return fail(project.error)
-
-      const imageSources = toStringArray(args.imageUrls)
-      const videoSources = toStringArray(args.videoUrls)
 
       const cliArgs = ['node']
       const x = args.x == null || args.x === '' ? null : Number(args.x)
@@ -1587,14 +1611,14 @@ module.exports = (t) => [
       const resolution = matchedResolution ?? (/^\d+$/.test(resolutionInput ?? '') ? resolutionKey(resolutionInput) : resolutionInput)
       const duration = args.duration == null || args.duration === '' ? null : Number(args.duration)
       const effDuration = duration != null ? duration : useDefaultModel ? 4 : null
-      const enableSound = explicit(args.enableSound) ?? (useDefaultModel ? 'off' : null)
+      const enableSound = audioSources.length ? 'on' : explicit(args.enableSound) ?? (useDefaultModel ? 'off' : null)
       // 按模型 schema 过滤：未声明的字段/模式不透传（服务端会拒绝未知顶层字段，如 H3 系列没有 enableSound）
       const schemaAllows = (field) => !paramSchema || !paramSchema.fields || paramSchema.fields.has(field)
       const pResolution = schemaAllows('resolution') ? resolution : null
       const pDuration = schemaAllows('duration') ? effDuration : null
       const pSound = schemaAllows('enableSound') ? enableSound : null
       // 未显式指定 modeType 时自动选择：有视频参考=视频编辑，≥2 张图=首尾帧，1 张图=单图参考
-      let modeType = explicit(args.modeType)
+      let modeType = audioSources.length ? 'mixed2video' : explicit(args.modeType)
       if (!modeType && videoSources.length >= 1) modeType = 'videoEdit2video'
       else if (!modeType && imageSources.length >= 2) modeType = 'frames2video'
       else if (!modeType && imageSources.length === 1) modeType = 'singleImage2video'
@@ -1666,15 +1690,30 @@ module.exports = (t) => [
       try {
         const durationLimit = paramSchema?.videoDuration
         const validateVideo = durationLimit?.action === 'block' ? async (filePath) => {
-          const seconds = await probeVideoDuration(filePath, env.workDir)
+          const seconds = await probeMediaDuration(filePath, env.workDir)
           if (seconds !== null && (seconds < durationLimit.min || seconds > durationLimit.max)) {
             const message = durationLimit.message || `Video reference duration must be between ${durationLimit.min} and ${durationLimit.max} seconds`
             throw new Error(`${message} (${seconds}s)`)
           }
         } : undefined
+        const { duration: single, totalDuration: total } = paramSchema?.audio || {}
+        let audioSeconds = 0
+        const validateAudio = async filePath => {
+          if (single?.action !== 'block' && total?.action !== 'block') return
+          const seconds = await probeMediaDuration(filePath, env.workDir)
+          if (seconds === null) return
+          audioSeconds += seconds
+          if (single?.action === 'block' && (seconds < single.min || seconds > single.max)) {
+            throw new Error((single.message || '参考音频时长超出模型范围') + ' (' + seconds + 's)')
+          }
+          if (total?.action === 'block' && audioSeconds > total.max + 1e-6) {
+            throw new Error(total.message || '参考音频总时长超过模型限制')
+          }
+        }
+        const audioRefNames = await uploadReferenceAssets(env, project.uuid, nodeName, audioSources, 'audio', validateAudio)
         const videoRefNames = await uploadReferenceAssets(env, project.uuid, nodeName, videoSources, 'video', validateVideo)
         const refNames = await uploadReferenceAssets(env, project.uuid, nodeName, imageSources, 'image')
-        refs = [...refNames, ...videoRefNames, ...toStringArray(args.refNodes)]
+        refs = [...refNames, ...videoRefNames, ...audioRefNames, ...toStringArray(args.refNodes)]
       } catch (err) {
         return fail(err.message)
       }

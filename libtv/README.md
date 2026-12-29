@@ -8,6 +8,10 @@
 2. 已登录：终端执行 `libtv login web`
 3. 已把工作目录绑定到某张画布（`libtv_project_use`），或每次调用时通过 `projectUuid` 显式指定画布
 
+## 视频音色参考
+
+`libtv_generate_video` 的 `audioUrls` 接受音频 URL 或本地路径数组。使用 `modeType=mixed2video` 和 `enableSound=on`，上传后按 `imageUrls`、`videoUrls`、`audioUrls`、`refNodes` 的顺序连接。提示词的 `{{Mixed N}}` 按该顺序从 1 编号。插件读取模型的音频条数和纯音频支持声明，有 ffprobe 时额外校验模型要求的时长。缺少音频支持的模型会在上传前报错。
+
 ## 积分说明
 
 LibTV 生成按积分计费。本插件的默认参数始终选择**最低积分消耗**档：
