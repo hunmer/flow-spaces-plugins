@@ -8,6 +8,8 @@
 
 插件类型：`server`。
 
+从 1.3.0 起，分镜导出队列可直接读取当前项目 `storyboards/<boardId>/assets/` 下的视频和音频，任务结束只清理本次暂存文件。排队和编码期间请保留原素材。
+
 ## 前置准备
 
 1. 在系统中安装 FFmpeg（`ffmpeg` / `ffprobe`）

@@ -70,3 +70,39 @@ test('导出选区同步裁切视频、片段原声和独立配乐', async () =>
   assert.match(args, /atrim=start=1.5:duration=1,/);
   assert.match(args, /atrim=start=5.5:duration=1,/);
 });
+
+
+test('项目视频直读，拒绝越界和目录链接，取消与完成均保留原文件', { timeout: 20000 }, async t => {
+  const { handle } = await import('./ffmpeg/exports.js');
+  const { spawnSync } = await import('node:child_process');
+  const fs = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const { setTimeout: wait } = await import('node:timers/promises');
+  const dir = fs.mkdtempSync(join(tmpdir(), '分镜 直读-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const ctx = { api: { getMiniAppDataDir: () => dir } };
+  const read = () => handle(ctx, { operation: 'list' });
+  assert.equal(read().supportsProjectAssets, true);
+  const path = 'storyboards/board/assets/video-01.mp4';
+  const file = join(dir, path);
+  const enqueue = (id, src, boardId = 'board') => handle(ctx, { operation: 'enqueue', id, boardId,
+    width: 160, height: 120, clips: [{ video: true, path: src, start: 0, duration: .4 }] });
+  for (const bad of [path, 'storyboards/board/assets/../video-01.mp4', 'storyboards/other/assets/video-01.mp4', file]) {
+    assert.throws(() => enqueue('invalid-project', bad));
+  }
+  fs.mkdirSync(join(dir, 'storyboards/board/assets'), { recursive: true });
+  if (spawnSync('ffmpeg', ['-version']).error) return t.skip('未安装 ffmpeg');
+  const result = spawnSync('ffmpeg', ['-v','error','-f','lavfi','-i','color=blue:s=160x120','-t','0.6',file]);
+  assert.equal(result.status, 0, String(result.stderr));
+  const original = fs.readFileSync(file);
+  fs.symlinkSync(join(dir, 'storyboards/board'), join(dir, 'storyboards/link'), 'junction');
+  assert.throws(() => enqueue('linked-project', path.replace('/board/', '/link/'), 'link'), /链接/);
+  enqueue('direct-export-01', path);
+  enqueue('direct-export-02', path);
+  handle(ctx, { operation: 'cancel', id: 'direct-export-02' });
+  for (let i = 0; i < 150 && read().jobs[1].status === 'running'; i++) await wait(50);
+  assert.deepEqual(read().jobs.map(j => j.status), ['cancelled', 'completed']);
+  assert.deepEqual(fs.readFileSync(file), original);
+  assert.deepEqual(fs.readdirSync(join(dir, 'video-output')).sort(), ['direct-export-01.mp4', 'exports.json']);
+});

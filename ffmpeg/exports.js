@@ -55,17 +55,35 @@ function movieCommand(width, height, clips, music, musicOffset = 0) {
     ...(audio.length ? ['-map', '[mix]', '-c:a', 'aac', '-b:a', '192k'] : ['-an']), '-movflags', '+faststart']
 }
 
-// 每个应用独立调度。只接受结构化分镜和本次任务的暂存文件，命令与输出路径由插件生成。
+// 项目素材只读，不加入任务的临时文件清单。逐级拒绝符号链接和目录联接。
+function projectAsset(root, boardId, url) {
+  const match = /^storyboards\/([\w-]{1,80})\/assets\/(?:video-[\w-]+\.(?:mp4|mov|webm|m4v)|audio-[\w-]+\.(?:mp3|wav|ogg|aac|flac|m4a|opus))$/i.exec(url)
+  if (!match || match[1] !== boardId) throw Error('无效的项目素材路径')
+  let file = path.dirname(root)
+  let stat
+  for (const part of url.split('/')) {
+    file = path.join(file, part)
+    stat = fs.lstatSync(file, { throwIfNoEntry: false })
+    if (!stat || stat.isSymbolicLink()) throw Error('项目素材不存在或为链接 · ' + path.basename(url))
+  }
+  if (!stat.isFile()) throw Error('无效的项目素材文件')
+  return file
+}
+
 function plan(root, args, api) {
   const { id, width, height, clips, music, musicOffset = 0, boardId, title } = args
   if (!validId(id) || !boardId || !Array.isArray(clips) || !clips.length ||
       ![width, height].every(n => Number.isInteger(n) && n > 0 && n <= 8192)) throw Error('无效的导出参数')
   if (!Number.isFinite(musicOffset) || musicOffset < 0) throw Error('无效的配乐起点')
-  const files = new Set()
+  const files = new Set(), assets = new Map()
   function source(url) {
     if (typeof url !== 'string') throw Error('无效的素材')
     if (/^https?:\/\//i.test(url)) return new URL(url).href
     if (url.startsWith('/static/uploads/')) return api.resolveInputPath(url)
+    if (url.startsWith('storyboards/')) {
+      if (!assets.has(url)) assets.set(url, projectAsset(root, boardId, url))
+      return assets.get(url)
+    }
     if (!url.startsWith('tmp-' + id + '-') || !/^tmp-[a-zA-Z0-9-]+\.(png|media)$/.test(url)) throw Error('无效的暂存文件')
     const file = path.join(root, url)
     if (fs.lstatSync(file).isSymbolicLink()) throw Error('无效的暂存文件')
@@ -183,7 +201,7 @@ function createQueue(root, config) {
       }
     }
     void advance()
-    return { success: true, supportsRange: true, jobs: jobs.map(({ input, ...info }) => info).reverse() }
+    return { success: true, supportsRange: true, supportsProjectAssets: true, jobs: jobs.map(({ input, ...info }) => info).reverse() }
   }
 }
 
