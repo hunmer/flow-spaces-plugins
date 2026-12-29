@@ -341,7 +341,8 @@ function buildUpdateArgsFromCreate(args) {
  */
 async function runNodeWithReuse(cliPath, cliArgs, opts, logger) {
   const res = await runLibtv(cliPath, cliArgs, opts)
-  if (res.code === 0) return res
+  // 工作流视频按执行 ID 回查。已提交任务的错误也不能触发删除重建。
+  if (res.code === 0 || opts?.keepExisting || /\[run\]\s+task=/.test(res.stderr || '')) return res
   const message = String(extractErrorMessage(res) || '')
   if (!message.includes('已存在') && !/already\s+exist/i.test(message)) return res
   const updateArgs = buildUpdateArgsFromCreate(cliArgs)

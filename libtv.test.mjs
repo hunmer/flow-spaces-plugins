@@ -431,17 +431,89 @@ test('视频回查只读取指定画布，区分运行中、无结果、完成�
     ['node', name, '-p', 'bound'], ['node', 'v-abc', '-p', 'bound']])
 })
 
-test('生成视频写回失败保留 CLI 任务 ID 和画布标识', async () => {
+const originalName = '工作流生成视频-9248d762-42a8-4dca-a288-a6318ae5ba2a'
+const taskId = '20261229174203532205225'
+const resultUrl = 'https://example.org/video.mp4'
+const videoNode = (info, urls = [resultUrl]) => ({
+  nodeType: 'video', nodeKey: 'v-abc', name: originalName,
+  data: { taskInfo: { taskId, ...info }, url: urls, poster: 'poster.jpg' },
+})
+
+// 只模拟 CLI 进程边界，覆盖真实同名处理、错误解析、回查参数和返回值。
+async function interruptedVideo(t, first, replies, { timeout = 600_000, name = originalName } = {}) {
+  const calls = [], remembered = []
+  const shared = load('shared', { child_process: { execFile(_, args, options, done) {
+    calls.push(args)
+    const reply = calls.length === 1 ? first : replies.shift()
+    assert.ok(reply, '不应重复调用 CLI')
+    done(reply.error || (reply.stderr ? { code: 1 } : null), JSON.stringify(reply.data ?? {}), reply.stderr || '')
+  } } })
   const action = load('actions', { './shared': {
-    ...load('shared'), cliExists: () => true, resolveWorkDir: () => '.',
+    ...shared, DEFAULT_RUN_TIMEOUT: timeout, cliExists: () => true, resolveWorkDir: () => '.',
     resolveModelName: async () => ({ modelName: 'mock', modelKey: 'mock' }), fetchVideoParamSchema: async () => null,
     ensureProjectUuid: async () => ({ uuid: 'board' }),
-    runNodeWithReuse: async () => ({ code: 1, stderr: '[run] task=20261229165403806955225\nnodesBatch 写回失败' }),
-  } })((_, fallback) => fallback).find(a => a.name === 'libtv_generate_video')
-  const result = await action.run({ logger: { info() {} } }, { nodeName: 'clip', prompt: 'test' })
+  }, './references': { rememberGenerated: async (...args) => remembered.push(args) } })((_, fallback) => fallback)
+    .find(a => a.name === 'libtv_generate_video')
+  const timer = t.mock.method(globalThis, 'setTimeout', callback => queueMicrotask(callback))
+  try {
+    const result = await action.run({ logger: { info() {} } }, { nodeName: name, prompt: 'test' })
+    assert.equal(calls.filter(args => args.includes('--run')).length, 1)
+    assert.equal(calls.length, 1 + calls.slice(1).filter(args => args.length === 4 && args[0] === 'node'
+      && [name, 'v-abc'].includes(args[1]) && args[2] === '-p' && args[3] === 'board').length)
+    assert.equal(replies.length, 0)
+    return { result, calls, remembered }
+  } finally {
+    timer.mock.restore()
+  }
+}
+
+test('视频异常回查只读原节点，断线和写回延迟后取回视频并缓存引用', async t => {
+  const { result, calls, remembered } = await interruptedVideo(t,
+    { stderr: '[run] task=' + taskId + '\nnodesBatch 写回失败 [-1]: request fail' },
+    [{ data: videoNode({ loading: true, progressPercent: 80 }) }, { stderr: 'socket hang up' },
+      { data: videoNode({ status: 2 }, []) }, { data: videoNode({ loading: false, status: 2 }) }])
+  assert.deepEqual(calls.slice(1).map(args => args[1]), [originalName, 'v-abc', 'v-abc', 'v-abc'])
+  assert.equal(result.success, true)
+  assert.equal(result.task.taskId, taskId)
+  assert.equal(result.task.status, 'completed')
+  assert.deepEqual(result.urls, [resultUrl])
+  assert.equal(result.poster, 'poster.jpg')
+  assert.equal(remembered.length, 1)
+  assert.equal(remembered[0][4].nodeKey, 'v-abc')
+})
+
+test('视频异常回查支持 CLI 超时、无回包、无任务号及工作流节点同名，不删除重建', async t => {
+  for (const first of [{ error: { killed: true } }, { data: {} }, { stderr: 'socket hang up' },
+    { stderr: 'nodesBatch 写回失败 [-1]: request fail' }, { stderr: '节点已存在' }]) {
+    const { result } = await interruptedVideo(t, first, [{ data: videoNode({ status: 2 }) }])
+    assert.equal(result.success, true)
+    assert.equal(result.task.projectUuid, 'board')
+    assert.equal(result.task.taskId, taskId)
+    assert.deepEqual(result.urls, [resultUrl])
+  }
+})
+
+test('视频异常回查拒绝串任务，保留原标识并提示手动回查', async t => {
+  const { result, remembered } = await interruptedVideo(t, { stderr: '[run] task=' + taskId + '\nnodesBatch 写回失败' },
+    [{ data: { count: 0 } }, { data: videoNode({ taskId: 'wrong' }) }, { data: videoNode({ taskId: 'wrong' }) }])
   assert.equal(result.success, false)
-  assert.equal(result.message, 'nodesBatch 写回失败')
-  assert.equal(result.task.taskId, '20261229165403806955225')
+  assert.match(result.message, /nodesBatch 写回失败.*任务 ID.*回查/)
+  assert.equal(result.task.taskId, taskId)
   assert.equal(result.task.projectUuid, 'board')
-  assert.equal(result.task.nodeName, 'clip')
+  assert.equal(result.task.nodeName, originalName)
+  assert.equal(remembered.length, 0)
+})
+
+test('视频异常回查区分远端失败与等待超时，保留进度，明确参数错误不查询', async t => {
+  const first = { stderr: 'request fail' }
+  const failed = await interruptedVideo(t, first, [{ data: videoNode({ error: 'blocked' }) }])
+  assert.equal(failed.result.success, false)
+  assert.equal(failed.result.task.status, 'failed')
+  const pending = await interruptedVideo(t, first, [{ data: videoNode({ loading: true, progressPercent: 60 }) }], { timeout: 100 })
+  assert.equal(pending.result.success, false)
+  assert.equal(pending.result.task.status, 'running')
+  assert.equal(pending.result.task.progressPercent, 60)
+  assert.match(pending.result.message, /回查/)
+  assert.equal((await interruptedVideo(t, { stderr: 'invalid model' }, [])).result.message, 'invalid model')
+  assert.equal((await interruptedVideo(t, first, [], { name: 'clip' })).result.success, false)
 })

@@ -314,6 +314,63 @@ function extractRows(data) {
   return data.rows
 }
 
+const workflowVideoName = /^工作流生成视频-[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i
+
+// 手动回查和异常恢复只读取原画布。获取节点 ID 后固定使用它，不能跟随同名新任务。
+async function readVideoNode(env, task, timeout) {
+  const { projectUuid, nodeName, nodeKey, taskId } = task
+  const node = nodeKey || nodeName
+  const unavailable = (message, status = 'unknown') => ({
+    ...fail(message), task: { ...task, status }, urls: [], poster: '',
+  })
+  if (typeof node !== 'string' || !node || node.startsWith('-') || !projectUuid || !/^[a-z0-9][a-z0-9_-]*$/i.test(projectUuid)) {
+    return unavailable('画布或节点标识无效')
+  }
+  const res = await runLibtv(env.cliPath, ['node', node, '-p', projectUuid], { cwd: env.workDir, timeout })
+  if (res.code !== 0) return unavailable(extractErrorMessage(res))
+  const parsed = parseCliJson(res.stdout)
+  if (parsed?.count === 0) return unavailable('画布中未找到该视频节点，请核对原画布和执行 ID', 'not_found')
+  const data = parsed?.data
+  if (!data || parsed.nodeType !== 'video' || (nodeName && parsed.name !== nodeName) ||
+    (nodeKey && parsed.nodeKey !== nodeKey)) return unavailable('无法唯一确认视频节点')
+  const info = data.taskInfo || {}
+  if (taskId && String(info.taskId) !== String(taskId)) return unavailable('画布任务 ID 与原任务不符')
+  const urls = extractUrls({ data }).filter(url => typeof url === 'string' && /^https?:\/\//i.test(url))
+  const status = info.loading ? 'running' : info.error ? 'failed' : urls.length ? 'completed'
+    : info.progressPercent === 100 || info.status === 2 ? 'missing_result' : 'unknown'
+  const message = { running: '仍在生成', failed: '远端任务失败', completed: '视频已生成',
+    missing_result: '任务已结束，但画布没有视频地址，请先核对 LibTV 记录', unknown: '暂时无法确认生成状态' }[status]
+  return ok(message, {}, {
+    task: { projectUuid, nodeKey: parsed.nodeKey, nodeName: parsed.name, taskId: info.taskId,
+      status, rawStatus: info.status, progressPercent: info.progressPercent, loading: info.loading },
+    urls: status === 'completed' ? urls : [], poster: data.poster || '',
+  })
+}
+
+async function recoverVideo(env, task, reason, logger) {
+  const deadline = Date.now() + DEFAULT_RUN_TIMEOUT * 2
+  let misses = 0
+  logger.info('视频生成返回异常，仅回查原节点 ' + task.nodeName)
+  while (true) {
+    const result = await readVideoNode(env, task, Math.max(1, Math.min(DEFAULT_FREE_TIMEOUT, deadline - Date.now())))
+    if (result.success || (result.task.status === 'not_found' && task.status === 'unknown')) task = result.task
+    if (task.status === 'completed') {
+      logger.info('已回查取回原视频 ' + task.nodeName)
+      await references.rememberGenerated(env, task.projectUuid, 'video', task.nodeName, task, result.urls)
+      return result
+    }
+    if (task.status === 'failed') return { ...fail(result.message + '（' + reason + '）'), task }
+    // 地址写回可能比任务完成稍晚。连续三次无法确认时交给手动回查，保留最后一次可信状态。
+    const running = result.success && task.status === 'running'
+    misses = running ? 0 : misses + 1
+    const delay = running ? 10_000 : 3_000
+    if (misses >= 3 || Date.now() + delay >= deadline) {
+      return { ...fail(reason + '。' + result.message + '，请回查原视频任务，避免重复生成'), task }
+    }
+    await new Promise(resolve => setTimeout(resolve, delay))
+  }
+}
+
 module.exports = (t) => [
   // ---------------------------------------------------------------- status
   {
@@ -1410,26 +1467,7 @@ module.exports = (t) => [
       if (!/^[a-z0-9][a-z0-9_-]*$/i.test(projectUuid)) return unavailable('画布 UUID 无效')
       const node = execution ? '工作流生成视频-' + execution[1].toLowerCase() : id
       const task = { projectUuid, ...(execution ? { nodeName: node } : { nodeKey: node }), status: 'unknown' }
-      // 只读。不可带 --run，也不能走自动建画布或同名重建逻辑。
-      const res = await runLibtv(env.cliPath, ['node', node, '-p', projectUuid], { cwd: env.workDir })
-      if (res.code !== 0) return unavailable(extractErrorMessage(res), task)
-      const parsed = parseCliJson(res.stdout)
-      if (parsed?.count === 0) return unavailable('画布中未找到该视频节点，请核对原画布和执行 ID', { ...task, status: 'not_found' })
-      const data = parsed?.data
-      if (!data || parsed.nodeType !== 'video' || (execution ? parsed.name !== node : parsed.nodeKey !== node)) {
-        return unavailable('无法唯一确认视频节点', task)
-      }
-      const info = data.taskInfo || {}
-      const urls = extractUrls({ data }).filter(url => /^https?:\/\//i.test(url))
-      const status = info.loading ? 'running' : info.error ? 'failed' : urls.length ? 'completed'
-        : info.progressPercent === 100 || info.status === 2 ? 'missing_result' : 'unknown'
-      const message = { running: '仍在生成', failed: '远端任务失败', completed: '视频已生成',
-        missing_result: '任务已结束，但画布没有视频地址，请先核对 LibTV 记录', unknown: '暂时无法确认生成状态' }[status]
-      return ok(message, {}, {
-        task: { projectUuid, nodeKey: parsed.nodeKey, nodeName: parsed.name, taskId: info.taskId,
-          status, rawStatus: info.status, progressPercent: info.progressPercent, loading: info.loading },
-        urls: status === 'completed' ? urls : [], poster: data.poster || '',
-      })
+      return readVideoNode(env, task)
     },
   },
 
@@ -1787,29 +1825,30 @@ module.exports = (t) => [
       const res = await runNodeWithReuse(env.cliPath, cliArgs, {
         cwd: env.workDir,
         timeout: DEFAULT_RUN_TIMEOUT * 2,
+        keepExisting: workflowVideoName.test(nodeName),
       }, ctx.logger)
       const parsed = parseCliJson(res.stdout)
-      const taskId = parsed?.data?.taskInfo?.taskId || parsed?.taskId || /\[run\]\s+task=([\w-]+)/.exec(res.stderr || '')?.[1]
+      const info = parsed?.data?.taskInfo
+      const taskId = info?.taskId || parsed?.taskId || /\[run\]\s+task=([\w-]+)/.exec(res.stderr || '')?.[1]
       const task = { projectUuid: project.uuid, nodeName, nodeKey: parsed?.nodeKey, taskId, status: 'unknown' }
-      if (res.code !== 0) return { ...fail(extractErrorMessage(res)), task }
-
-      let urls = extractUrls(parsed)
-      let poster = ''
-      const pickPoster = (d) =>
-        d && typeof d === 'object' && typeof d.poster === 'string' ? d.poster : ''
-      poster = pickPoster(parsed && parsed.data)
-      if (urls.length === 0) {
-        const data = await fetchNodeData(env.cliPath, env.workDir, nodeName, project.uuid)
-        if (data) {
-          urls = extractUrls({ data })
-          poster = poster || pickPoster(data)
-        }
+      if (res.code !== 0) {
+        const message = res.error?.killed ? 'LibTV 生成命令超时或中断' : extractErrorMessage(res)
+        // 同名自定义节点可能属于更早的任务。CLI 失败后仅凭自定义名称无法确认身份。
+        const identified = taskId || task.nodeKey || workflowVideoName.test(nodeName)
+        const uncertain = taskId || task.nodeKey || res.error?.killed || res.code === 124 ||
+          /nodesBatch|写回失败|request fail|timeout|timed out|超时|socket hang up|ECONN|ETIMEDOUT|EPIPE|connection|EOF|已存在|already\s+exist/i.test(message)
+        return identified && uncertain ? recoverVideo(env, task, message, ctx.logger) : { ...fail(message), task }
       }
+      const urls = extractUrls(parsed).filter(url => typeof url === 'string' && url.trim())
+      if (!urls.length || info?.loading || info?.error) {
+        return recoverVideo(env, task, '生成命令未返回有效成片', ctx.logger)
+      }
+      const poster = typeof parsed?.data?.poster === 'string' ? parsed.data.poster : ''
       await references.rememberGenerated(env, project.uuid, 'video', nodeName, parsed, urls)
       return ok(
         t('message.videoGenerated', 'Video generated: {name}').replace('{name}', nodeName),
         parsed,
-        { urls, poster, task: { ...task, status: urls.length ? 'completed' : 'unknown' } },
+        { urls, poster, task: { ...task, status: 'completed' } },
       )
     },
   },
