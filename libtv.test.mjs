@@ -9,7 +9,7 @@ const require = createRequire(import.meta.url)
 function load(name, imports = {}) {
   const module = { exports: {} }
   const code = readFileSync(new URL('./libtv/' + name + '.js', import.meta.url), 'utf8')
-  new Function('module', 'require', code)(module, id => imports[id] ?? require(id))
+  new Function('module', 'require', code)(module, id => imports[id] ?? (id === './references' ? load('references') : require(id)))
   return module.exports
 }
 
@@ -234,7 +234,7 @@ function imageActions(workDir, upload) {
     fetchVideoParamSchema: async () => null,
     fetchParamSchema: async () => null, resolveQualitySetting: async () => null,
     ensureProjectUuid: async () => ({ uuid: 'mock' }),
-    runLibtv: async (_, args) => upload(args[3], args[5]),
+    runLibtv: async (_, args) => args[0] === 'node' ? { code: 1 } : upload(args[3], args[5]),
     runNodeWithReuse: async () => ({ code: 0, stdout: '{"url":"mock.mp4"}' }),
   } })((_, fallback) => fallback)
 }
@@ -305,4 +305,94 @@ test('手动上传、图生图和视频参考图超限转 WebP，保留每个像
     assert.deepEqual(decoded.filter((_, i) => i % 4 === 3), pixels.filter((_, i) => i % 4 === 3))
   }
   assert.deepEqual(readFileSync(join(dir, 'ref.png')), source)
+})
+
+function canvasFixture(t) {
+  const { mkdtempSync, rmSync, writeFileSync } = require('node:fs')
+  const { createHash } = require('node:crypto')
+  const dir = mkdtempSync(join(tmpdir(), 'libtv-canvas-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const images = new Map(), uploads = [], inputs = []
+  const hash = (bytes, algo) => createHash(algo).update(bytes).digest('hex')
+  const write = (content, name = 'picture.png') => {
+    const path = join(dir, name)
+    writeFileSync(path, content)
+    return path
+  }
+  const generatedUrl = 'https://libtv-res.liblib.art/generated/' + hash('original', 'sha256') + '.png'
+  const shared = {
+    ...load('shared'), cliExists: () => true, resolveWorkDir: () => dir,
+    resolveModelName: async () => ({ modelName: 'mock', modelKey: 'mock' }),
+    fetchVideoParamSchema: async () => null, fetchParamSchema: async () => null, resolveQualitySetting: async () => null,
+    ensureProjectUuid: async args => ({ uuid: args.projectUuid }),
+    runLibtv: async (_, args) => {
+      const board = args[args.indexOf('-p') + 1]
+      if (args[0] === 'node') {
+        const data = images.get(board + args[1])
+        return data ? { code: 0, stdout: JSON.stringify(data) } : { code: 1 }
+      }
+      assert.equal(args[0], 'upload')
+      const key = 'i-' + uploads.length
+      uploads.push(key)
+      const hashSha1 = hash(readFileSync(args[3]), 'sha1')
+      await new Promise(resolve => setTimeout(resolve, 20))
+      images.set(board + key, { nodeKey: key, nodeType: 'image', data: {
+        name: args[1], url: ['https://example.org/' + key], resourceMeta: { items: [{ hashSha1 }] },
+      } })
+      return { code: 0, stdout: JSON.stringify({ nodeKey: key }) }
+    },
+    runNodeWithReuse: async (_, args) => {
+      inputs.push(args.flatMap((a, i) => a === '--left' ? [args[i + 1]] : []))
+      if (args[args.indexOf('-t') + 1] !== 'image') return { code: 0, stdout: '{"url":"mock.mp4"}' }
+      const data = { nodeKey: 'i-generated', nodeType: 'image', data: { name: 'poster', url: [generatedUrl] } }
+      images.set('Ai-generated', data)
+      return { code: 0, stdout: JSON.stringify(data) }
+    },
+  }
+  const actions = () => load('actions', { './shared': shared })((_, fallback) => fallback)
+  const ctx = { config: {}, logger: { info() {} } }
+  const run = async (command, args, list = actions()) => {
+    const result = await list.find(a => a.name === command).run(ctx, { prompt: 'test', model: 'mock', ...args })
+    assert.equal(result.success, true, result.message)
+  }
+  const list = actions()
+  const video = (paths, board = 'A', instance = list) => run('libtv_generate_video',
+    { projectUuid: board, nodeName: 'clip', imageUrls: paths }, instance)
+  return { write, video, uploads, inputs, images, generatedUrl, actions, run }
+}
+
+test('单图生成结果通过 URL 或落盘副本复用同一节点，换图或多结果时回退上传', async t => {
+  const q = canvasFixture(t)
+  await q.run('libtv_generate_image', { projectUuid: 'A', nodeName: 'poster' })
+  await q.video([q.generatedUrl])
+  const path = q.write('original')
+  await q.video([path])
+  assert.deepEqual(q.inputs.slice(1), [['i-generated'], ['i-generated']])
+  assert.equal(q.uploads.length, 0)
+  q.images.get('Ai-generated').data.url.push('https://example.org/second.png')
+  await q.video([path])
+  assert.deepEqual(q.inputs.at(-1), ['i-0'])
+})
+
+test('并发复用一次上传，重载后校验画布、内容、过期节点及重复首尾帧', async t => {
+  const q = canvasFixture(t)
+  const file = q.write('one')
+  await Promise.all([q.video([file]), q.video([q.write('one', 'copy.png')])])
+  assert.deepEqual(q.uploads, ['i-0'])
+  assert.deepEqual(q.inputs, [['i-0'], ['i-0']])
+  await q.video([file], 'A', q.actions())
+  assert.equal(q.uploads.length, 1)
+  await q.video([file], 'B')
+  assert.deepEqual(q.inputs.at(-1), ['i-1'])
+  q.images.get('Ai-0').data.resourceMeta.items[0].hashSha1 = 'changed'
+  await q.video([file])
+  assert.deepEqual(q.inputs.at(-1), ['i-2'])
+  q.images.delete('Ai-2')
+  await q.video([file])
+  assert.deepEqual(q.inputs.at(-1), ['i-3'])
+  q.write('two')
+  await q.video([file])
+  assert.deepEqual(q.inputs.at(-1), ['i-4'])
+  await q.video([file, file])
+  assert.deepEqual(q.inputs.at(-1), ['i-4', 'i-5'])
 })

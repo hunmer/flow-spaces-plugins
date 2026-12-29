@@ -2,6 +2,7 @@
 // 积分策略：查询/上传/绑定类动作不消耗积分；生成类动作默认使用最低积分消耗配置
 // （图片：Z-image Turbo + 1K 分辨率 + 单张；文本：GVLM 3.1 Flash；
 //  视频：Seedance 2.5 样片模式 480P + 4 秒 + 无声 + 单条；音频：Minimax Speech 2.8 Turbo）。
+const references = require('./references')
 const { execFile } = require('node:child_process')
 const { randomUUID } = require('node:crypto')
 const { createWriteStream } = require('node:fs')
@@ -142,7 +143,9 @@ async function uploadLocalAsset(env, projectUuid, nodeName, filePath, type) {
       '-an', '-c:v', 'libwebp_anim', '-pix_fmt', 'bgra', '-quality', '85', output,
     ], { timeout: 60_000, windowsHide: true })
     // 等 CLI 读完文件再清理。
-    return await upload(output)
+    const result = await upload(output)
+    if (type && result.code === 0) result.compressedSha1 = (await references.fileHashes(output)).sha1
+    return result
   } catch (err) {
     const detail = String(err.stderr || err.message).trim().split(/\r?\n/).pop()
     return { code: 1, stderr: '图片压缩失败，请检查原图和 FFmpeg 的 WebP 支持。' + detail }
@@ -227,6 +230,8 @@ async function probeMediaDuration(filePath, workDir) {
 
 async function uploadReferenceAssets(env, projectUuid, nodeName, sources, type, validateFile) {
   const refs = []
+  const seen = new Set()
+  const query = node => queryNode(env.cliPath, env.workDir, node, projectUuid)
   const batchId = sources.length ? randomUUID().slice(0, 8) : ''
   for (const [index, source] of sources.entries()) {
     const prefix = type === 'audio' ? 'aref' : type === 'image' ? 'ref' : 'vref'
@@ -236,6 +241,14 @@ async function uploadReferenceAssets(env, projectUuid, nodeName, sources, type, 
     try {
       let filePath = /^file:\/\//i.test(source) ? fileURLToPath(source) : source
       if (/^https?:\/\//i.test(source)) {
+        if (!validateFile) {
+          const key = 'url:' + references.digest(source)
+          const original = await references.lookup(env, projectUuid, type, key, nodeName, query)
+          if (original && !refs.includes(original)) {
+            refs.push(original)
+            continue
+          }
+        }
         stage = 'download'
         directory = await mkdtemp(join(tmpdir(), 'flow-spaces-libtv-'))
         const signal = AbortSignal.timeout(120_000)
@@ -248,18 +261,20 @@ async function uploadReferenceAssets(env, projectUuid, nodeName, sources, type, 
         await validateFile(filePath)
       }
       stage = 'LibTV upload'
-      let result = await uploadLocalAsset(env, projectUuid, refName, filePath, type)
-      if (result.code !== 0 && /^request fail(?:ed)?[.!]?$/i.test(extractErrorMessage(result))) {
-        await new Promise(resolve => setTimeout(resolve, 500))
-        const existing = await fetchNodeData(env.cliPath, env.workDir, refName, projectUuid)
-        if (existing && extractUrls(existing).length) {
-          refs.push(refName)
-          continue
+      const upload = async () => {
+        let result = await uploadLocalAsset(env, projectUuid, refName, filePath, type)
+        if (result.code !== 0 && /^request fail(?:ed)?[.!]?$/i.test(extractErrorMessage(result))) {
+          await new Promise(resolve => setTimeout(resolve, 500))
+          const existing = await query(refName)
+          if (extractUrls(existing).length) return { node: existing.nodeKey || refName }
+          result = await uploadLocalAsset(env, projectUuid, refName, filePath, type)
         }
-        result = await uploadLocalAsset(env, projectUuid, refName, filePath, type)
+        if (result.code !== 0) throw new Error(extractErrorMessage(result))
+        return { node: parseCliJson(result.stdout)?.nodeKey || refName, compressedSha1: result.compressedSha1 }
       }
-      if (result.code !== 0) throw new Error(extractErrorMessage(result))
-      refs.push(refName)
+      refs.push(await references.reference({
+        env, project: projectUuid, type, target: nodeName, path: filePath, refs, seen, query, upload,
+      }))
     } catch (err) {
       throw new Error(`${type} reference ${index + 1} (${stage}): ${err.message || err}`)
     } finally {
@@ -291,11 +306,15 @@ function extractUrls(parsed) {
  * 用免费的 `node <名>` 查询取节点 data（url 数组 / content 数组都在这里）。
  * 失败时返回 null，不影响主流程。
  */
-async function fetchNodeData(cliPath, workDir, nodeName, projectUuid) {
+async function queryNode(cliPath, workDir, nodeName, projectUuid) {
   const cliArgs = ['node', nodeName, ...buildProjectArgs(projectUuid)]
   const res = await runLibtv(cliPath, cliArgs, { cwd: workDir })
   if (res.code !== 0) return null
-  const parsed = parseCliJson(res.stdout)
+  return parseCliJson(res.stdout)
+}
+
+async function fetchNodeData(cliPath, workDir, nodeName, projectUuid) {
+  const parsed = await queryNode(cliPath, workDir, nodeName, projectUuid)
   const data = parsed && typeof parsed === 'object' ? parsed.data : null
   return data && typeof data === 'object' ? data : null
 }
@@ -996,6 +1015,7 @@ module.exports = (t) => [
         const data = await fetchNodeData(env.cliPath, env.workDir, nodeName, project.uuid)
         if (data) urls = extractUrls({ data })
       }
+      await references.rememberGenerated(env, project.uuid, 'image', nodeName, parsed, urls)
       return ok(
         t('message.imageGenerated', 'Image generated: {name}').replace('{name}', nodeName),
         parsed,
@@ -1274,6 +1294,7 @@ module.exports = (t) => [
         const data = await fetchNodeData(env.cliPath, env.workDir, nodeName, project.uuid)
         if (data) outUrls = extractUrls({ data })
       }
+      await references.rememberGenerated(env, project.uuid, 'image', nodeName, parsed, outUrls)
       return ok(
         t('message.imageEdited', 'Image edited: {name}').replace('{name}', nodeName),
         parsed,
@@ -1815,6 +1836,7 @@ module.exports = (t) => [
           poster = poster || pickPoster(data)
         }
       }
+      await references.rememberGenerated(env, project.uuid, 'video', nodeName, parsed, urls)
       return ok(
         t('message.videoGenerated', 'Video generated: {name}').replace('{name}', nodeName),
         parsed,
@@ -2053,6 +2075,7 @@ module.exports = (t) => [
         try { urls = [await saveVoiceSample(ctx, urls[0])] }
         catch (err) { return fail('处理角色音色样本失败：' + err.message) }
       }
+      if (!sample) await references.rememberGenerated(env, project.uuid, 'audio', nodeName, parsed, urls)
       return ok(
         t('message.audioGenerated', 'Audio generated: {name}').replace('{name}', nodeName),
         parsed,
