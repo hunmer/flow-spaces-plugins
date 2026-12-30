@@ -161,6 +161,30 @@ const voiceSchema = {
   mediaConstraints: { audio: { duration: { min: 1, max: 15, action: 'block' }, totalDuration: { max: 15, action: 'block' } } },
 }
 
+test('自动新建画布和上传多种参考素材的名称均不超过 20 字符', async () => {
+  const calls = []
+  const shared = load('shared', {
+    fs: { existsSync: () => false },
+    child_process: { execFile(_, args, options, done) {
+      calls.push(args)
+      done(null, '{"uuid":"new"}', '')
+    } },
+  })
+  const title = '一二三四五六七八九十一二三四五六七八九🌊集'
+  await shared.ensureProjectUuid({ cliPath: 'mock', workDir: '.', name: title })
+  assert.deepEqual(calls[0], ['project', 'create', title.slice(0, 19)])
+  const result = await generate('mixed2video', 10, {}, 6,
+    { nodeName: originalName, videoNodePrefix: '海上日出第-alice', videoUrls: ['clip.mp4'], audioUrls: ['voice.wav'] }, voiceSchema)
+  assert.equal(result.result.success, true, result.result.message)
+  assert.equal(result.result.task.nodeName, '海上日出第-alice-9248d762')
+  const names = result.calls.filter(args => args[0] === 'upload').map(args => args[1])
+  assert.equal(new Set(names).size, 12)
+  for (const name of names) {
+    assert.ok(name.length <= 20, name)
+    assert.match(name, /(?:ref|aref|vref)-\d+-[a-f0-9]{8}$/)
+  }
+})
+
 test('第 4 张图上传断线时只补传该图，保留五图三音色顺序且只生成一次', async t => {
   t.mock.method(globalThis, 'setTimeout', callback => queueMicrotask(callback))
   let attempts = 0

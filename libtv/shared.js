@@ -293,7 +293,7 @@ async function ensureProjectUuid({ cliPath, workDir, projectUuid, name, logger }
   const bound = readBoundProjectUuid(workDir)
   if (bound) return { uuid: bound }
 
-  const canvasName = String(name || '').trim() || 'LibTV Canvas'
+  const canvasName = limitName(String(name || '').trim() || 'LibTV Canvas')
   const created = await runLibtv(cliPath, ['project', 'create', canvasName], { cwd: workDir })
   if (created.code !== 0) return { error: extractErrorMessage(created) }
   const parsed = parseCliJson(created.stdout)
@@ -310,6 +310,11 @@ async function ensureProjectUuid({ cliPath, workDir, projectUuid, name, logger }
   if (used.code !== 0) return { error: extractErrorMessage(used) }
   if (logger) logger.info(`auto-created canvas "${canvasName}" -> ${uuid}`)
   return { uuid }
+}
+
+// 为自动命名的素材保留完整序号和批次号，避免截断 UTF-16 代理对。
+function limitName(name, suffix = '') {
+  return name.slice(0, 20 - suffix.length).replace(/[\uD800-\uDBFF]$/, '').trimEnd() + suffix
 }
 
 /**
@@ -385,6 +390,7 @@ module.exports = {
   fetchVideoParamSchema,
   fetchParamSchema,
   readBoundProjectUuid,
+  limitName,
   ensureProjectUuid,
   buildUpdateArgsFromCreate,
   runNodeWithReuse,

@@ -27,6 +27,7 @@ const {
   resolveModelName,
   fetchModelInfo,
   buildProjectArgs,
+  limitName,
   resolveQualitySetting,
   ensureProjectUuid,
   readBoundProjectUuid,
@@ -220,7 +221,7 @@ async function uploadReferenceAssets(env, projectUuid, nodeName, sources, type, 
   const batchId = sources.length ? randomUUID().slice(0, 8) : ''
   for (const [index, source] of sources.entries()) {
     const prefix = type === 'audio' ? 'aref' : type === 'image' ? 'ref' : 'vref'
-    const refName = `${nodeName}-${prefix}-${index + 1}-${batchId}`
+    const refName = limitName(nodeName, `-${prefix}-${index + 1}-${batchId}`)
     let directory
     let stage = 'LibTV upload'
     try {
