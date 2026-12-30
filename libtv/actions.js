@@ -1701,6 +1701,7 @@ module.exports = (t) => [
 
       const modelInput = String(args.model || '').trim()
       const useDefaultModel = !modelInput
+      const audioSources = toStringArray(args.audioUrls)
       let paramSchema = null
       let modelName
       try {
@@ -1711,24 +1712,27 @@ module.exports = (t) => [
           modelInput || 'star-video2.5-draft',
         )
         modelName = resolved.modelName
-        paramSchema = await fetchVideoParamSchema(env.cliPath, env.workDir, resolved.modelKey)
+        paramSchema = await fetchVideoParamSchema(env.cliPath, env.workDir, resolved.modelKey, {
+          needsAudio: audioSources.length > 0, logger: ctx.logger,
+        })
       } catch (err) {
         return fail(String(err.message || err))
       }
 
       const imageSources = toStringArray(args.imageUrls)
       const videoSources = toStringArray(args.videoUrls)
-      const audioSources = toStringArray(args.audioUrls)
       if (audioSources.length) {
-        const mixed = paramSchema?.mixed
-        if (!paramSchema?.modes?.mixed2video || !(mixed?.audioMax > 0)) {
-          return fail(`模型 ${modelName} 未声明全能参考音频支持，请切换模型或移除音色`)
+        const rejectAudio = message => ({ ...fail(message), task: { nodeName, status: 'not_submitted' } })
+        if (!paramSchema) return rejectAudio(`查询模型 ${modelName} 的音频参考参数失败，请稍后重试`)
+        const mixed = paramSchema.mixed
+        if (!paramSchema.modes?.mixed2video || !(mixed?.audioMax > 0)) {
+          return rejectAudio(`模型 ${modelName} 未声明全能参考音频支持，请切换模型或移除音色`)
         }
-        if (args.modeType && args.modeType !== 'mixed2video') return fail('音色参考需要全能参考模式 mixed2video')
-        if (args.enableSound === 'off') return fail('使用音色参考请开启生成原声')
-        if (audioSources.length > mixed.audioMax) return fail(`模型 ${modelName} 最多支持 ${mixed.audioMax} 条参考音频`)
+        if (args.modeType && args.modeType !== 'mixed2video') return rejectAudio('音色参考需要全能参考模式 mixed2video')
+        if (args.enableSound === 'off') return rejectAudio('使用音色参考请开启生成原声')
+        if (audioSources.length > mixed.audioMax) return rejectAudio(`模型 ${modelName} 最多支持 ${mixed.audioMax} 条参考音频`)
         if (!imageSources.length && !videoSources.length && !toStringArray(args.refNodes).length && !mixed.allowAudioOnly) {
-          return fail('该模型需要同时提供图片或视频参考')
+          return rejectAudio('该模型需要同时提供图片或视频参考')
         }
       }
       // 确认模型支持后再创建画布和参考节点。

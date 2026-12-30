@@ -181,14 +181,38 @@ async function fetchModelInfo(cliPath, workDir, modelKey) {
 
 /**
  * 查询视频模型的参数白名单（免费 `libtv model <key>`）。
- * 返回可用字段、生成模式、分辨率枚举和参考视频时长限制；查询失败返回 null。
+ * 返回可用字段、生成模式、分辨率枚举和参考媒体限制。无可用声明及本地约束时返回 null。
  * 服务端会拒绝 schema 未声明的顶层字段（如 H3 系列没有 enableSound）。
  */
-async function fetchVideoParamSchema(cliPath, workDir, modelKey) {
-  const result = await runLibtv(cliPath, ['model', String(modelKey || '').trim()], { cwd: workDir })
-  if (result.code !== 0) return null
-  const parsed = parseCliJson(result.stdout)
-  const props = parsed && parsed.schema && parsed.schema.properties
+async function fetchVideoParamSchema(cliPath, workDir, modelKey, { needsAudio, logger } = {}) {
+  const key = String(modelKey || '').trim()
+  let props
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    const result = await runLibtv(cliPath, ['model', key], { cwd: workDir })
+    props = result.code === 0 ? parseCliJson(result.stdout)?.schema?.properties : null
+    const modes = props?.modeType?.items
+    const mixed = props?.modeType?.mixed2videoConfig
+    // 有明确的模式列表且不含 mixed2video，或已声明条数（包括 0），均以线上声明为准。
+    if (!needsAudio || mixed?.audioMax === 0 || (modes && Object.keys(modes).length &&
+      (!Object.hasOwn(modes, 'mixed2video') || mixed?.audioMax != null))) break
+    logger?.info(`LibTV model ${key} (${attempt}/2): ${result.code ? 'exit ' + result.code : 'missing audio schema'}`)
+    if (attempt === 1) {
+      await new Promise(resolve => setTimeout(resolve, 500))
+      continue
+    }
+    // CLI 1.2.0 查询核实的 Wan 3.0/Prime 约束。参数查询异常时仍校验条数和时长。
+    if (key !== 'wanx3.0' && key !== 'wanx3.0-prime') return null
+    logger?.info(`LibTV model ${key}: using Wan audio reference limits`)
+    return {
+      modes: { mixed2video: [1, 20] },
+      mixed: { audioMax: mixed?.audioMax ?? 5, allowAudioOnly: mixed?.allowAudioOnly ?? true },
+      audio: {
+        duration: { min: 1, max: 15, action: 'block' },
+        totalDuration: { max: 15, action: 'block' },
+        ...props?.mediaConstraints?.audio,
+      },
+    }
+  }
   if (!props || typeof props !== 'object') return null
   const fields = new Set()
   for (const v of Object.values(props)) {

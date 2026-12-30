@@ -161,6 +161,65 @@ const voiceSchema = {
   mediaConstraints: { audio: { duration: { min: 1, max: 15, action: 'block' }, totalDuration: { max: 15, action: 'block' } } },
 }
 
+test('Wan 本地四图一音频在模型查询失败或缺字段时仍按顺序连接画布节点', async t => {
+  const { mkdtempSync, rmSync, writeFileSync } = require('node:fs')
+  const dir = mkdtempSync(join(tmpdir(), 'libtv-wan-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  t.mock.method(globalThis, 'setTimeout', callback => queueMicrotask(callback))
+  const files = ['1.png', '2.png', '3.png', '4.png', 'voice.wav'].map(name => join(dir, name))
+  files.forEach(file => writeFileSync(file, file))
+  const partial = { modeType: { items: { mixed2video: [1, 20] } } }
+  const disabled = { modeType: { ...partial.modeType, mixed2videoConfig: { audioMax: 0 } } }
+  const complete = { ...voiceSchema, duration: { originalField: 'duration', min: 2, max: 30 } }
+  for (const [index, [modelKey, replies, expected, count = 1]] of [
+    ['wanx3.0', [null, complete], true],
+    ['wanx3.0', [null, null], true],
+    ['wanx3.0-prime', [partial, partial], true],
+    ['wanx3.0', [disabled], /未声明/],
+    ['wanx3.0', [null, null], /5 条/, 6],
+    ['other', [null, null], /查询.*失败/],
+  ].entries()) {
+    const calls = []
+    const shared = load('shared', { child_process: { execFile(_, args, options, done) {
+      assert.deepEqual(args, ['model', modelKey])
+      assert.ok(replies.length)
+      const properties = replies.shift()
+      if (!properties) return done({ code: 1 }, '', 'fetch failed')
+      done(null, JSON.stringify({ schema: { properties } }), '')
+    } } })
+    const action = load('actions', {
+      'node:child_process': { execFile(_, args, options, done) { done(null, { stdout: '2.056' }) } },
+      './shared': {
+        ...shared, cliExists: () => true, resolveWorkDir: () => dir,
+        resolveModelName: async () => ({ modelKey, modelName: modelKey === 'other' ? 'Other' : 'Wan 3.0' }),
+        ensureProjectUuid: async () => ({ uuid: 'board-' + index }),
+        runLibtv: async (_, args) => {
+          calls.push(args)
+          return { code: 0, stdout: JSON.stringify({ nodeKey: 'ref-' + calls.length }) }
+        },
+        runNodeWithReuse: async (_, args) => { calls.push(args); return { code: 0, stdout: '{"url":"mock.mp4"}' } },
+      },
+    })((_, fallback) => fallback).find(a => a.name === 'libtv_generate_video')
+    const result = await action.run({ logger: { info() {} } }, {
+      nodeName: 'clip', model: modelKey, prompt: '{{Mixed 1}} {{Mixed 5}}', modeType: 'mixed2video',
+      duration: 10, resolution: '480', imageUrls: files.slice(0, 4), audioUrls: Array(count).fill(files[4]),
+    })
+    assert.equal(replies.length, 0)
+    if (expected !== true) {
+      assert.match(result.message, expected)
+      assert.equal(result.task.status, 'not_submitted')
+      assert.deepEqual(calls, [])
+      continue
+    }
+    assert.ok(result.success, result.message)
+    const cli = calls.pop()
+    assert.deepEqual(calls.map(args => [args[0], args[3], args[5]]),
+      files.map((file, i) => ['upload', file, i === 4 ? 'audio' : 'image']))
+    assert.deepEqual(cli.flatMap((v, i) => v === '--left' ? [cli[i + 1]] : []), ['ref-1', 'ref-2', 'ref-3', 'ref-4', 'ref-5'])
+    assert.ok(cli.includes('enableSound=on') && cli.includes('duration=10') && cli.includes('modeType=mixed2video'))
+  }
+})
+
 test('自动新建画布和上传多种参考素材的名称均不超过 20 字符', async () => {
   const calls = []
   const shared = load('shared', {
