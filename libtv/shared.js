@@ -203,7 +203,8 @@ async function fetchVideoParamSchema(cliPath, workDir, modelKey) {
   const videoDuration = props.mediaConstraints?.video?.duration
   const { min, max } = props.duration || {}
   const duration = Number.isFinite(min) && Number.isFinite(max) ? [min, max] : null
-  return { fields, modes, resolutions, videoDuration, duration }
+  return { fields, modes, resolutions, videoDuration, duration,
+    mixed: props.modeType?.mixed2videoConfig, audio: props.mediaConstraints?.audio }
 }
 
 /**

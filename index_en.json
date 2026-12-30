@@ -703,7 +703,7 @@
   {
     "id": "workflow.libtv",
     "name": "LibTV Asset Generation",
-    "version": "1.6.1",
+    "version": "1.6.2",
     "description": "Generate AI assets (text/image) on LibTV canvas via the local libtv CLI, with the lowest credit-cost configuration by default.",
     "author": {
       "name": "workflow"
@@ -718,8 +718,8 @@
     "hasWorkflow": true,
     "path": "libtv",
     "iconUrl": "plugins/libtv/icon.png",
-    "md5": "05f86f2ce502fef92d4999072f99334f",
-    "updatedAt": "2026-12-29T10:18:19.045Z",
+    "md5": "783027f3acf7125d2f8630164414acf3",
+    "updatedAt": "2026-12-30T02:27:26.572Z",
     "files": [
       "DEBUG.md",
       "README.md",

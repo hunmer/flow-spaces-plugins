@@ -134,7 +134,9 @@
     "message.needNodeAndPrompt": "必须同时提供节点名与提示词。",
     "field.imageUrls.video.tooltip": "可选图片 URL 或本地路径。生成前逐张上传到 LibTV 画布，modeType 留空时按图片数量选择参考模式。",
     "field.videoUrls.label": "视频 URL 或本地路径",
-    "field.videoUrls.video.tooltip": "可选视频 URL 或本地路径。生成前逐个上传到 LibTV 画布并作为参考视频。"
+    "field.videoUrls.video.tooltip": "可选视频 URL 或本地路径。生成前逐个上传到 LibTV 画布并作为参考视频。",
+    "field.audioUrls.label": "参考音频 URL 或本地路径",
+    "field.audioUrls.video.tooltip": "全能参考模式的音色样本，按图片、视频、音频的顺序关联。"
   },
   "en": {
     "category": "LibTV"

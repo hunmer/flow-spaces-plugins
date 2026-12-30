@@ -66,7 +66,7 @@ test('解绑命令失败时返回 CLI 错误，不发起生成', async () => {
   assert.equal(result.message, 'cannot unbind')
 })
 
-async function generate(modeType, count, modes, duration = 6, extra = {}, schema = {}) {
+async function generate(modeType, count, modes, duration = 6, extra = {}, schema = {}, respond = () => ({ code: 0 })) {
   const shared = load('shared', { child_process: {
     execFile(_, args, options, done) {
       assert.deepEqual(args, ['model', 'kling-v4-5'])
@@ -83,7 +83,7 @@ async function generate(modeType, count, modes, duration = 6, extra = {}, schema
     ...shared, cliExists: () => true, resolveWorkDir: () => '.',
     resolveModelName: async () => ({ modelName: 'Kling 4.5 Preview', modelKey: 'kling-v4-5' }),
     ensureProjectUuid: async () => ({ uuid: 'mock' }),
-    runLibtv: async (_, args) => { calls.push(args); return { code: 0 } },
+    runLibtv: async (_, args) => { calls.push(args); return respond(args) },
     runNodeWithReuse: async (_, args) => {
       calls.push(args)
       return { code: 0, stdout: '{"url":"mock.mp4"}' }
@@ -160,6 +160,46 @@ const voiceSchema = {
   modeType: { items: { mixed2video: [1, 20] }, mixed2videoConfig: { audioMax: 5, allowAudioOnly: true } },
   mediaConstraints: { audio: { duration: { min: 1, max: 15, action: 'block' }, totalDuration: { max: 15, action: 'block' } } },
 }
+
+test('第 4 张图上传断线时只补传该图，保留五图三音色顺序且只生成一次', async t => {
+  t.mock.method(globalThis, 'setTimeout', callback => queueMicrotask(callback))
+  let attempts = 0
+  const { result, calls } = await generate('mixed2video', 5, {}, 22,
+    { audioUrls: ['a.wav', 'b.wav', 'c.wav'] }, voiceSchema, args => {
+      if (args[0] === 'node') return { code: 1 }
+      if (args[3] === '3.png' && ++attempts === 1) return { code: 1, stderr: 'fetch failed' }
+      return { code: 0, stdout: JSON.stringify({ nodeKey: args[3] }) }
+    })
+  assert.equal(result.success, true, result.message)
+  const uploads = calls.filter(args => args[0] === 'upload')
+  const fourth = uploads.filter(args => args[3] === '3.png')
+  assert.equal(uploads.length, 9)
+  assert.equal(attempts, 2)
+  assert.deepEqual(fourth[1], fourth[0])
+  assert.deepEqual(calls[calls.indexOf(fourth[0]) + 1], ['node', fourth[0][1], '-p', 'mock'])
+  assert.equal(calls.filter(args => args.includes('--run')).length, 1)
+  const cli = calls.at(-1)
+  assert.deepEqual(cli.flatMap((v, i) => v === '--left' ? [cli[i + 1]] : []),
+    ['0.png', '1.png', '2.png', '3.png', '4.png', 'a.wav', 'b.wav', 'c.wav'])
+})
+
+test('参考上传丢失回包时复用已落盘节点，持续断线有上限，业务错误不重试', async t => {
+  t.mock.method(globalThis, 'setTimeout', callback => queueMicrotask(callback))
+  for (const [stderr, found, attempts] of [['fetch failed', true, 1], ['request fail', false, 3], ['格式错误', false, 1]]) {
+    const { result, calls } = await generate('mixed2video', 1, {}, 6, {}, voiceSchema, args =>
+      args[0] === 'upload' ? { code: 1, stderr } : found
+        ? { code: 0, stdout: '{"nodeKey":"i-recovered","data":{"url":["ref.png"]}}' } : { code: 1 })
+    assert.equal(calls.filter(args => args[0] === 'upload').length, attempts)
+    assert.equal(result.success, found)
+    if (found) assert.ok(calls.at(-1).includes('i-recovered'))
+    else {
+      assert.equal(result.task.status, 'not_submitted')
+      assert.ok(result.message.includes(stderr))
+      assert.ok(!calls.some(args => args.includes('--run')))
+      if (attempts === 1) assert.equal(calls.length, 1)
+    }
+  }
+})
 
 test('全能参考按图片、视频、角色音色的顺序连接，保留提示词和开启原声', async () => {
   const prompt = '{{Mixed 3}} 是甲的音色，{{Mixed 4}} 是乙的音色'
@@ -484,7 +524,7 @@ test('视频异常回查只读原节点，断线和写回延迟后取回视频�
 
 test('视频异常回查支持 CLI 超时、无回包、无任务号及工作流节点同名，不删除重建', async t => {
   for (const first of [{ error: { killed: true } }, { data: {} }, { stderr: 'socket hang up' },
-    { stderr: 'nodesBatch 写回失败 [-1]: request fail' }, { stderr: '节点已存在' }]) {
+    { stderr: 'nodesBatch 写回失败 [-1]: request fail' }, { stderr: 'fetch failed' }, { stderr: '节点已存在' }]) {
     const { result } = await interruptedVideo(t, first, [{ data: videoNode({ status: 2 }) }])
     assert.equal(result.success, true)
     assert.equal(result.task.projectUuid, 'board')
