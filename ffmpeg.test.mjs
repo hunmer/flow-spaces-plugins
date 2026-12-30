@@ -11,6 +11,9 @@ test('FFmpeg 按帧拼接并补齐空档，原声按片段对齐，混入选中�
   assert.equal(command[command.indexOf('-i') + 1], clips[0].path);
   assert.ok(command.includes('/data/subtitle 1.png'));
   assert.match(args, /overlay=0:0/);
+  assert.match(args, /force_original_aspect_ratio=decrease,pad=320:180/);
+  const crop = movieCommand(180, 320, [{ ...clips[0], crop: true }]).join(' ');
+  assert.match(crop, /force_original_aspect_ratio=increase,crop=180:320:exact=1.*overlay=0:0/);
   assert.match(args, /fps=30,tpad=stop_mode=clone:stop=-1,trim=end_frame=27/);
   assert.match(args, /concat=n=4/);
   assert.match(args, /adelay=200:all=1/);
@@ -40,7 +43,7 @@ test('真实编码按顺序执行，取消进行中和排队任务后继续下�
     const path = 'tmp-' + id + '-0.png';
     fs.writeFileSync(join(output, path), shot.stdout);
     return handle(ctx, { operation: 'enqueue', id, boardId: 'board', title: '分镜', width: 640, height: 360,
-      clips: [{ path, start: 0, duration }] });
+      clips: [{ path, start: 0, duration, crop: true }] });
   }
   const read = () => handle(ctx, { operation: 'list' }).jobs;
   const first = 'first-export-id', second = 'second-export-id', third = 'third-export-id';
@@ -57,6 +60,11 @@ test('真实编码按顺序执行，取消进行中和排队任务后继续下�
   assert.ok(progress > 0 && progress < 100);
   assert.deepEqual(read().map(j => j.status), ['completed','cancelled','cancelled']);
   assert.equal(read()[0].progress, 100);
+  // 4:3 红色画面铺满 16:9 后，左侧不应有黑边。
+  const edge = spawnSync('ffmpeg', ['-v', 'error', '-i', join(output, third + '.mp4'),
+    '-vf', 'crop=8:8:0:0', '-frames:v', '1', '-pix_fmt', 'rgb24', '-f', 'rawvideo', 'pipe:1']);
+  assert.equal(edge.status, 0);
+  assert.ok(edge.stdout[0] > 220);
   assert.deepEqual(fs.readdirSync(output).sort(), ['exports.json', third + '.mp4']);
   assert.deepEqual(JSON.parse(fs.readFileSync(join(output, 'exports.json'))).reverse(), read());
 });
@@ -84,6 +92,7 @@ test('项目视频直读，拒绝越界和目录链接，取消与完成均保�
   const ctx = { api: { getMiniAppDataDir: () => dir } };
   const read = () => handle(ctx, { operation: 'list' });
   assert.equal(read().supportsProjectAssets, true);
+  assert.equal(read().supportsCrop, true);
   const path = 'storyboards/board/assets/video-01.mp4';
   const file = join(dir, path);
   const enqueue = (id, src, boardId = 'board') => handle(ctx, { operation: 'enqueue', id, boardId,

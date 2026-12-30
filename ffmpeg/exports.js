@@ -32,8 +32,12 @@ function movieCommand(width, height, clips, music, musicOffset = 0) {
     const index = input(clip.path);
     const label = '[v' + video.length + ']';
     const skip = frames(clip.offset || 0);
-    let chain = '[' + index + ':v:0]setpts=PTS-STARTPTS,scale=' + width + ':' + height +
-      ':force_original_aspect_ratio=decrease,pad=' + width + ':' + height + ':(ow-iw)/2:(oh-ih)/2:0x07080a,setsar=1,' +
+    const size = width + ':' + height;
+    const fit = clip.crop
+      ? 'increase,crop=' + size + ':exact=1'
+      : 'decrease,pad=' + size + ':(ow-iw)/2:(oh-ih)/2:0x07080a';
+    let chain = '[' + index + ':v:0]setpts=PTS-STARTPTS,scale=' + size +
+      ':force_original_aspect_ratio=' + fit + ',setsar=1,' +
       'fps=30,tpad=stop_mode=clone:stop=-1,trim=' + (skip ? 'start_frame=' + skip + ':' : '') +
       'end_frame=' + (skip + stop - start) + (skip ? ',setpts=PTS-STARTPTS' : '');
     if (clip.overlay) {
@@ -96,7 +100,7 @@ function plan(root, args, api) {
     if (!Number.isFinite(offset) || offset < 0) throw Error('无效的素材起点')
     if (!Number.isFinite(start) || !Number.isFinite(duration) || duration < 0.001 || start < cursor) throw Error('无效的片段时间')
     cursor = end(clip)
-    return { start, duration, offset, path: source(clip.path), video: !!clip.video, overlay: clip.overlay && source(clip.overlay) }
+    return { start, duration, offset, path: source(clip.path), video: !!clip.video, crop: clip.crop === true, overlay: clip.overlay && source(clip.overlay) }
   })
   if (Math.round(cursor * 30) < 1) throw Error('请至少选择一帧')
   const track = music && source(music)
@@ -201,7 +205,7 @@ function createQueue(root, config) {
       }
     }
     void advance()
-    return { success: true, supportsRange: true, supportsProjectAssets: true, jobs: jobs.map(({ input, ...info }) => info).reverse() }
+    return { success: true, supportsRange: true, supportsCrop: true, supportsProjectAssets: true, jobs: jobs.map(({ input, ...info }) => info).reverse() }
   }
 }
 
