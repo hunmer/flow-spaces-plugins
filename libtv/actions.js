@@ -326,7 +326,15 @@ function extractRows(data) {
   return data.rows
 }
 
-const workflowVideoName = /^工作流生成视频-[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i
+const workflowVideoName = /^工作流生成视频-([a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12})$/i
+const videoPrefixField = t => ({
+  key: 'videoNodePrefix', label: t('field.videoNodePrefix.label', 'Workflow video name prefix'), type: 'text', dataType: 'string',
+})
+
+function workflowVideoNode(executionId, prefix) {
+  const label = String(prefix || '').replace(/[\x00-\x1f\x7f]/g, ' ').trim().replace(/^-+/, '').trim()
+  return label ? label + '-' + executionId.slice(0, 8) : '工作流生成视频-' + executionId
+}
 
 // 手动回查和异常恢复只读取原画布。获取节点 ID 后固定使用它，不能跟随同名新任务。
 async function readVideoNode(env, task, timeout) {
@@ -1464,6 +1472,7 @@ module.exports = (t) => [
     description: t('action.queryVideo.description', 'Read a video node by workflow execution ID or node key. No generation or upload.'),
     properties: [
       { key: 'queryTask', label: t('field.queryTask.label', 'Original execution ID or video node key'), type: 'text', dataType: 'string', required: true },
+      videoPrefixField(t),
       ...scopeProperties(t),
     ],
     outputs: videoOutputs,
@@ -1477,7 +1486,7 @@ module.exports = (t) => [
       const projectUuid = String(args.projectUuid || '').trim() || readBoundProjectUuid(env.workDir)
       if (!projectUuid) return unavailable('请指定原画布 UUID，或绑定原画布后查询')
       if (!/^[a-z0-9][a-z0-9_-]*$/i.test(projectUuid)) return unavailable('画布 UUID 无效')
-      const node = execution ? '工作流生成视频-' + execution[1].toLowerCase() : id
+      const node = execution ? workflowVideoNode(execution[1].toLowerCase(), args.videoNodePrefix) : id
       const task = { projectUuid, ...(execution ? { nodeName: node } : { nodeKey: node }), status: 'unknown' }
       return readVideoNode(env, task)
     },
@@ -1502,6 +1511,7 @@ module.exports = (t) => [
         required: true,
         tooltip: t('field.nodeName.tooltip', 'Display name of the new video node.'),
       },
+      videoPrefixField(t),
       {
         key: 'prompt',
         label: t('field.prompt.label', 'Prompt'),
@@ -1680,7 +1690,9 @@ module.exports = (t) => [
       const env = prepareEnv(args, ctx.config)
       if (env.error) return fail(env.error)
 
-      const nodeName = String(args.nodeName || '').trim()
+      const requestedName = String(args.nodeName || '').trim()
+      const execution = workflowVideoName.exec(requestedName)
+      const nodeName = execution ? workflowVideoNode(execution[1], args.videoNodePrefix) : requestedName
       const prompt = String(args.prompt || '').trim()
       if (!nodeName || !prompt) {
         return fail(t('message.needNodeAndPrompt', 'Both nodeName and prompt are required.'))
@@ -1872,7 +1884,7 @@ module.exports = (t) => [
       const res = await runNodeWithReuse(env.cliPath, cliArgs, {
         cwd: env.workDir,
         timeout: DEFAULT_RUN_TIMEOUT * 2,
-        keepExisting: workflowVideoName.test(nodeName),
+        keepExisting: !!execution,
       }, ctx.logger)
       const parsed = parseCliJson(res.stdout)
       const info = parsed?.data?.taskInfo
@@ -1881,7 +1893,10 @@ module.exports = (t) => [
       if (res.code !== 0) {
         const message = res.error?.killed ? 'LibTV 生成命令超时或中断' : extractErrorMessage(res)
         // 同名自定义节点可能属于更早的任务。CLI 失败后仅凭自定义名称无法确认身份。
-        const identified = taskId || task.nodeKey || workflowVideoName.test(nodeName)
+        if (execution && nodeName !== requestedName && !taskId && /已存在|already\s+exist/i.test(message)) {
+          return { ...fail(message), task: { ...task, status: 'not_submitted' } }
+        }
+        const identified = taskId || task.nodeKey || execution
         const uncertain = taskId || task.nodeKey || res.error?.killed || res.code === 124 ||
           /nodesBatch|写回失败|request fail|fetch failed|timeout|timed out|超时|socket hang up|ECONN|ETIMEDOUT|EPIPE|connection|EOF|已存在|already\s+exist/i.test(message)
         return identified && uncertain ? recoverVideo(env, task, message, ctx.logger) : { ...fail(message), task }

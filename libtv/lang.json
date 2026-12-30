@@ -4,6 +4,7 @@
     "action.queryVideo.label": "查询视频任务",
     "action.queryVideo.description": "按原工作流执行 ID 或视频节点 ID 读取进度和视频地址，不上传、不生成。",
     "field.queryTask.label": "原工作流执行 ID 或视频节点 ID",
+    "field.videoNodePrefix.label": "工作流视频名称前缀",
     "action.status.label": "LibTV 状态",
     "action.status.description": "检查 libtv CLI 可用性、登录态与画布绑定。不消耗积分。",
     "action.projectList.label": "列出画布",

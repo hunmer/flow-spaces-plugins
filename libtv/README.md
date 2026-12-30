@@ -48,6 +48,8 @@ LibTV 生成按积分计费。本插件的默认参数始终选择**最低积分
 
 视频工作流填写 `queryTask` 即进入只读分支，可传原工作流执行 ID（执行记录的文件名去掉 .json）或 `v-` 开头的节点 ID。可用 `projectUuid` 指定原画布，省略时使用工作目录当前绑定。也可直接调用插件的 `libtv_query_video`。CLI 1.2.0 不能单独按数字 taskId 检索。
 
+1.7.0 起，视频工作流可填写 `videoNodePrefix`，插件把默认节点名「工作流生成视频-执行 ID」改为「前缀-执行 ID 前 8 位」。按执行 ID 回查时须填写原前缀。前缀留空时沿用原命名。自定义节点名不受影响。
+
 查询成功仅表示已读到节点。检查 `task.status`，completed 可取 urls，running 表示仍在生成，missing_result 表示节点已结束但没有视频地址，unknown 表示无法确认。not_found 表示当前画布没有匹配节点。参考素材上传失败时生成节点返回 not_submitted。回查不会上传、生成或重试。
 
 ## 参考节点复用

@@ -439,7 +439,7 @@ test('并发复用一次上传，重载后校验画布、内容、过期节点�
 
 test('视频回查只读取指定画布，区分运行中、无结果、完成和未找到', async () => {
   const id = '10000000-0000-4000-8000-000000000001'
-  const name = '工作流生成视频-' + id
+  let name = '工作流生成视频-' + id
   const taskId = '20261229165403806955225'
   const calls = []
   const url = 'https://example.org/video.mp4'
@@ -451,7 +451,7 @@ test('视频回查只读取指定画布，区分运行中、无结果、完成�
       return { code: 0, stdout: JSON.stringify(data ? { name, nodeKey: 'v-abc', nodeType: 'video', data } : { count: 0 }) }
     },
   } })((_, fallback) => fallback).find(a => a.name === 'libtv_query_video')
-  const query = (queryTask, projectUuid) => action.run({ config: {} }, { queryTask, projectUuid })
+  const query = (queryTask, projectUuid, videoNodePrefix) => action.run({ config: {} }, { queryTask, projectUuid, videoNodePrefix })
   assert.equal((await query(taskId)).success, false)
   assert.equal((await query('--run')).success, false)
   assert.equal((await query(id, '--run')).success, false)
@@ -469,6 +469,10 @@ test('视频回查只读取指定画布，区分运行中、无结果、完成�
   assert.deepEqual(done.urls, [url])
   assert.deepEqual(calls, [['node', name, '-p', 'bound'], ['node', name, '-p', 'original'],
     ['node', name, '-p', 'bound'], ['node', 'v-abc', '-p', 'bound']])
+  name = '海边 日出-alice-10000000'
+  assert.equal((await query(id, 'original', '海边 日出-alice')).task.status, 'completed')
+  assert.deepEqual(calls.at(-1), ['node', name, '-p', 'original'])
+  assert.equal((await query(id, 'original', '海边 日出-bob')).success, false)
 })
 
 const originalName = '工作流生成视频-9248d762-42a8-4dca-a288-a6318ae5ba2a'
@@ -480,7 +484,7 @@ const videoNode = (info, urls = [resultUrl]) => ({
 })
 
 // 只模拟 CLI 进程边界，覆盖真实同名处理、错误解析、回查参数和返回值。
-async function interruptedVideo(t, first, replies, { timeout = 600_000, name = originalName } = {}) {
+async function interruptedVideo(t, first, replies, { timeout = 600_000, name = originalName, videoNodePrefix } = {}) {
   const calls = [], remembered = []
   const shared = load('shared', { child_process: { execFile(_, args, options, done) {
     calls.push(args)
@@ -496,16 +500,32 @@ async function interruptedVideo(t, first, replies, { timeout = 600_000, name = o
     .find(a => a.name === 'libtv_generate_video')
   const timer = t.mock.method(globalThis, 'setTimeout', callback => queueMicrotask(callback))
   try {
-    const result = await action.run({ logger: { info() {} } }, { nodeName: name, prompt: 'test' })
+    const result = await action.run({ logger: { info() {} } }, { nodeName: name, videoNodePrefix, prompt: 'test' })
+    const createdName = calls[0][calls[0].indexOf('create') + 1]
     assert.equal(calls.filter(args => args.includes('--run')).length, 1)
     assert.equal(calls.length, 1 + calls.slice(1).filter(args => args.length === 4 && args[0] === 'node'
-      && [name, 'v-abc'].includes(args[1]) && args[2] === '-p' && args[3] === 'board').length)
+      && [createdName, 'v-abc'].includes(args[1]) && args[2] === '-p' && args[3] === 'board').length)
     assert.equal(replies.length, 0)
     return { result, calls, remembered }
   } finally {
     timer.mock.restore()
   }
 }
+
+test('项目与账号前缀区分执行，断线按实际名称查回，短编号重名时不复用旧视频', async t => {
+  const videoNodePrefix = '海边 日出-alice'
+  for (const id of ['9248d762', '10000000']) {
+    const name = videoNodePrefix + '-' + id
+    const { calls, result } = await interruptedVideo(t, { stderr: 'socket hang up' },
+      [{ data: { ...videoNode({ status: 2 }), name } }], { name: originalName.replace('9248d762', id), videoNodePrefix })
+    assert.deepEqual(calls[0].slice(0, 3), ['node', 'create', name])
+    assert.equal(result.task.nodeName, name)
+    assert.equal(result.success, true)
+  }
+  const { result } = await interruptedVideo(t, { stderr: '节点已存在' }, [], { videoNodePrefix })
+  assert.equal(result.task.status, 'not_submitted')
+  assert.equal(result.success, false)
+})
 
 test('视频异常回查只读原节点，断线和写回延迟后取回视频并缓存引用', async t => {
   const { result, calls, remembered } = await interruptedVideo(t,
