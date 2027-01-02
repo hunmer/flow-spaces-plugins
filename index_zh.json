@@ -703,7 +703,7 @@
   {
     "id": "workflow.libtv",
     "name": "LibTV 素材生成",
-    "version": "1.7.2",
+    "version": "1.7.3",
     "description": "通过本地 libtv CLI 操作 LibTV 画布生成 AI 素材（文本/图片），默认使用最低积分消耗配置",
     "author": {
       "name": "workflow"
@@ -718,8 +718,8 @@
     "hasWorkflow": true,
     "path": "libtv",
     "iconUrl": "plugins/libtv/icon.png",
-    "md5": "c40b93eab81a6f4a16120a8803103eca",
-    "updatedAt": "2026-12-30T03:26:46.018Z",
+    "md5": "6b25a9e299acccbf461a59d65bce4a1e",
+    "updatedAt": "2027-01-02T07:05:20.237Z",
     "files": [
       "DEBUG.md",
       "README.md",

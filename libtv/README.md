@@ -32,6 +32,7 @@ LibTV 生成按积分计费。本插件的默认参数始终选择**最低积分
 | `libtv_status` | CLI 版本、登录态、画布绑定 | 免费 |
 | `libtv_project_list` | 列出账号下画布 | 免费 |
 | `libtv_project_use` | 绑定工作目录到画布 UUID | 免费 |
+| `libtv_project_unuse` | 解除插件工作目录的本地画布、工作区和分组绑定，保留云端内容 | 免费 |
 | `libtv_model_search` | 按节点类型检索模型 | 免费 |
 | `libtv_node_list` | 列出画布节点 | 免费 |
 | `libtv_upload` | 上传本地文件为资源节点 | 免费 |

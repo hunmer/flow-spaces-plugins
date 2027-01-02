@@ -108,7 +108,7 @@ function scopeProperties(t) {
 
 /** 统一的执行环境：CLI 路径校验 + 工作目录 */
 function prepareEnv(args, config = {}) {
-  const cliPath = resolveCliPath(args.cliPath)
+  const cliPath = resolveCliPath(args.cliPath || config.cliPath)
   if (!cliExists(cliPath)) {
     return {
       error: `libtv CLI not found or not executable: ${cliPath}`,
@@ -117,7 +117,7 @@ function prepareEnv(args, config = {}) {
   const threshold = Number(config.imageCompressionThresholdKB)
   const compress = config.compressImages === true || config.compressImages === 'true'
   const imageThresholdBytes = compress ? (Number.isFinite(threshold) && threshold > 0 ? threshold : 500) * 1024 : 0
-  return { cliPath, workDir: resolveWorkDir(args.workDir), imageThresholdBytes }
+  return { cliPath, workDir: resolveWorkDir(args.workDir || config.workDir), imageThresholdBytes }
 }
 
 /** 统一成功返回：CLI stdout JSON 透传到 data */
@@ -416,7 +416,7 @@ module.exports = (t) => [
     ],
     outputs: commonOutputs,
     run: async (ctx, args) => {
-      const env = prepareEnv(args)
+      const env = prepareEnv(args, ctx.config)
       if (env.error) return fail(env.error)
 
       const versionRes = await runLibtv(env.cliPath, ['--version'], { cwd: env.workDir })
@@ -498,7 +498,7 @@ module.exports = (t) => [
     ],
     outputs: commonOutputs,
     run: async (ctx, args) => {
-      const env = prepareEnv(args)
+      const env = prepareEnv(args, ctx.config)
       if (env.error) return fail(env.error)
 
       const cliArgs = [
@@ -560,7 +560,7 @@ module.exports = (t) => [
     ],
     outputs: commonOutputs,
     run: async (ctx, args) => {
-      const env = prepareEnv(args)
+      const env = prepareEnv(args, ctx.config)
       if (env.error) return fail(env.error)
 
       const uuid = String(args.projectUuid || '').trim()
@@ -576,6 +576,27 @@ module.exports = (t) => [
           .replace('{name}', (parsed && parsed.name) || ''),
         { ...parsed, workDir: env.workDir },
       )
+    },
+  },
+
+  // 仅解除插件配置目录的本地绑定，不接受调用方指定其他路径。
+  {
+    name: 'libtv_project_unuse',
+    label: t('action.projectUnuse.label', 'Unbind Canvas'),
+    category: t('category', 'LibTV'),
+    icon: 'Unlink',
+    description: t(
+      'action.projectUnuse.description',
+      'Clear the configured work directory’s local canvas, workspace and group binding. Remote content is preserved. Free (no credits).',
+    ),
+    properties: [],
+    outputs: commonOutputs,
+    run: async (ctx) => {
+      const env = prepareEnv(ctx.config || {})
+      if (env.error) return fail(env.error)
+      const res = await runLibtv(env.cliPath, ['project', 'unuse'], { cwd: env.workDir })
+      if (res.code !== 0) return fail(extractErrorMessage(res))
+      return ok(t('message.projectUnbound', 'Canvas binding cleared.'), parseCliJson(res.stdout))
     },
   },
 
@@ -617,7 +638,7 @@ module.exports = (t) => [
     ],
     outputs: commonOutputs,
     run: async (ctx, args) => {
-      const env = prepareEnv(args)
+      const env = prepareEnv(args, ctx.config)
       if (env.error) return fail(env.error)
 
       const name = String(args.name || '').trim()
@@ -691,7 +712,7 @@ module.exports = (t) => [
     ],
     outputs: commonOutputs,
     run: async (ctx, args) => {
-      const env = prepareEnv(args)
+      const env = prepareEnv(args, ctx.config)
       if (env.error) return fail(env.error)
 
       const type = String(args.nodeType || '').trim()
@@ -737,7 +758,7 @@ module.exports = (t) => [
     ],
     outputs: commonOutputs,
     run: async (ctx, args) => {
-      const env = prepareEnv(args)
+      const env = prepareEnv(args, ctx.config)
       if (env.error) return fail(env.error)
 
       const res = await runLibtv(env.cliPath, ['node', 'list', ...buildProjectArgs(args.projectUuid)], {
@@ -976,7 +997,7 @@ module.exports = (t) => [
       { key: 'urls', type: 'string[]', dataType: 'string[]' },
     ],
     run: async (ctx, args) => {
-      const env = prepareEnv(args)
+      const env = prepareEnv(args, ctx.config)
       if (env.error) return fail(env.error)
 
       const nodeName = String(args.nodeName || '').trim()
@@ -1404,7 +1425,7 @@ module.exports = (t) => [
       { key: 'text', type: 'string', dataType: 'string' },
     ],
     run: async (ctx, args) => {
-      const env = prepareEnv(args)
+      const env = prepareEnv(args, ctx.config)
       if (env.error) return fail(env.error)
 
       const nodeName = String(args.nodeName || '').trim()
@@ -2055,7 +2076,7 @@ module.exports = (t) => [
       { key: 'urls', type: 'string[]', dataType: 'string[]' },
     ],
     run: async (ctx, args) => {
-      const env = prepareEnv(args)
+      const env = prepareEnv(args, ctx.config)
       if (env.error) return fail(env.error)
 
       const nodeName = String(args.nodeName || '').trim()
@@ -2230,7 +2251,7 @@ module.exports = (t) => [
       { key: 'rowsCount', type: 'number', dataType: 'number' },
     ],
     run: async (ctx, args) => {
-      const env = prepareEnv(args)
+      const env = prepareEnv(args, ctx.config)
       if (env.error) return fail(env.error)
 
       const nodeName = String(args.nodeName || '').trim()
@@ -2389,7 +2410,7 @@ module.exports = (t) => [
       { key: 'imagesTotal', type: 'number', dataType: 'number' },
     ],
     run: async (ctx, args) => {
-      const env = prepareEnv(args)
+      const env = prepareEnv(args, ctx.config)
       if (env.error) return fail(env.error)
 
       const nodeName = String(args.nodeName || '').trim()
